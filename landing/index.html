@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>教育工作台 v6.2.0｜辅导员与班干部学生工作平台</title>
-<meta name="description" content="教育工作台 v6.2.0：辅导员端管多班，班干部端专注单班。本版 19 项体验收口全部落地——学生页支持拼音首字母搜索、录入弹窗回车提交、备份与模型下载都有确切反馈；AI 新增家长电话、心理摸排、家庭困难查询。数据留在本机，AI 也在本机。一个安装包，装时选角色。" />
+<title>教育工作台 v6.3.0｜辅导员与班干部学生工作平台</title>
+<meta name="description" content="教育工作台 v6.3.0：辅导员端管多班，班干部端专注单班。新增综合素质测评（综测）复核与学生申报、成绩宽表导入与专业排名；班干部账号与权限统一由辅导员下发，新增公告通知、任务收集、申请审批。数据留在本机，AI 也在本机。一个安装包，装时选角色。" />
 <meta name="keywords" content="学生工作,辅导员工作平台,班干部工作平台,单班工作台,学生档案,班级评议,心理摸排,自定义荣誉,本机,离线,本地AI,ewclass" />
 <meta name="author" content="孔德尚, 曹京亚" />
 <meta name="robots" content="index,follow" />
@@ -12,10 +12,10 @@
 <meta property="og:site_name" content="教育工作台" />
 <meta property="og:locale" content="zh_CN" />
 <meta property="og:title" content="别让表格和材料，把学生工作挤没了｜辅导员工作平台 · 班干部工作平台" />
-<meta property="og:description" content="v6.2.0：19 项体验收口全部落地——拼音首字母搜索、回车提交、备份与下载的确切反馈；AI 新增家长电话、心理摸排、家庭困难查询。本机运行，离线可用。" />
+<meta property="og:description" content="v6.3.0：新增综合素质测评（综测）复核与学生申报、成绩宽表导入与专业排名；班干部账号与权限统一由辅导员下发，新增公告通知、任务收集、申请审批。本机运行，离线可用。" />
 <meta name="twitter:card" content="summary" />
 <meta name="twitter:title" content="别让表格和材料，把学生工作挤没了｜辅导员工作平台 · 班干部工作平台" />
-<meta name="twitter:description" content="v6.2.0：19 项体验收口全部落地——拼音首字母搜索、回车提交、备份与下载的确切反馈；AI 新增家长电话、心理摸排、家庭困难查询。本机运行，离线可用。" />
+<meta name="twitter:description" content="v6.3.0：新增综合素质测评（综测）复核与学生申报、成绩宽表导入与专业排名；班干部账号与权限统一由辅导员下发，新增公告通知、任务收集、申请审批。本机运行，离线可用。" />
 <meta name="theme-color" content="#eef4ff" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2064%2064'%3E%3Cdefs%3E%3ClinearGradient%20id='g'%20x1='0'%20y1='0'%20x2='1'%20y2='1'%3E%3Cstop%20offset='0'%20stop-color='%230a5bd3'/%3E%3Cstop%20offset='1'%20stop-color='%2338bdf8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20width='64'%20height='64'%20rx='14'%20fill='url(%23g)'/%3E%3Ctext%20x='32'%20y='45'%20font-size='34'%20text-anchor='middle'%20fill='%23fff'%20font-family='PingFang%20SC,Microsoft%20YaHei,sans-serif'%3E教%3C/text%3E%3C/svg%3E" />
 <!--
@@ -24,7 +24,7 @@
   分发：一个统一安装包，安装时选角色；装后双端独立更新、独立数据
   视觉：粒子星网 + 渐变 + 卡片 tilt + 滚动 reveal + 跑马灯
   可访问性：skip link / landmark / aria / 键盘可导航 / prefers-reduced-motion
-  开发者：石家庄铁道大学 机械工程学院 孔德尚 · 曹京亚（老师 · 项目开发者） · Copyright © 2026 · v6.2.0
+  开发者：石家庄铁道大学 机械工程学院 孔德尚 · 曹京亚（老师 · 项目开发者） · Copyright © 2026 · v6.3.0
 -->
 <style>
 :root{
@@ -2746,7 +2746,7 @@ footer{padding:34px 0 26px;background:rgba(255,255,255,.45);border-top:1px solid
   </div>
 
   <div class="hero-top">
-    <div class="kicker reveal"><span class="dot"></span><span class="kicker-full">统一安装包 · 装时选角色 · 本机运行 · 离线可用 · v6.2.0</span><span class="kicker-short">统一安装包 · 装时选角色 · 离线可用 · v6.2.0</span></div>
+    <div class="kicker reveal"><span class="dot"></span><span class="kicker-full">统一安装包 · 装时选角色 · 本机运行 · 离线可用 · v6.3.0</span><span class="kicker-short">统一安装包 · 装时选角色 · 离线可用 · v6.3.0</span></div>
     <h1 id="hero-title" class="reveal" aria-label="辅导员工作台 / 班干部工作台"><span class="g">辅导员工作台</span><span class="hero-slash" aria-hidden="true">/</span><span class="g">班干部工作台</span></h1>
     <p class="sub reveal">把档案、考勤、谈话、评议收进一台电脑，<br class="mobile-break" /><b>把时间还给学生。</b></p>
     <p class="hero-def reveal"><span class="def-row">辅导员端管多班，班干部端管单班。</span><span class="def-row"><b>数据留在本机，AI 也在本机</b>。</span></p>
@@ -2799,10 +2799,10 @@ footer{padding:34px 0 26px;background:rgba(255,255,255,.45);border-top:1px solid
 <!-- 跑马灯 -->
 <div class="marquee" aria-hidden="true"><div class="track" id="mq">
   <div class="mq-half">
-    <span>本机运行</span><span>离线可用</span><span>班委首启引导</span><span>学生档案</span><span>成绩</span><span>考勤</span><span>谈话</span><span>预警</span><span>待办</span><span>资助</span><span>党团</span><span>荣誉</span><span>评议时间线</span><span>宽屏工作区</span><span>材料归档</span><span>一人一档材料包</span><span>导入导出</span><span>备份恢复</span><span>数据健康</span><span>.ewclass 班级交接</span><span>AI 只写提案</span><span>v6.2.0</span>
+    <span>本机运行</span><span>离线可用</span><span>班委首启引导</span><span>学生档案</span><span>成绩</span><span>考勤</span><span>谈话</span><span>预警</span><span>待办</span><span>资助</span><span>党团</span><span>荣誉</span><span>评议时间线</span><span>宽屏工作区</span><span>材料归档</span><span>一人一档材料包</span><span>导入导出</span><span>备份恢复</span><span>数据健康</span><span>.ewclass 班级交接</span><span>AI 只写提案</span><span>v6.3.0</span>
   </div>
   <div class="mq-half dup">
-    <span>本机运行</span><span>离线可用</span><span>班委首启引导</span><span>学生档案</span><span>成绩</span><span>考勤</span><span>谈话</span><span>预警</span><span>待办</span><span>资助</span><span>党团</span><span>荣誉</span><span>评议时间线</span><span>宽屏工作区</span><span>材料归档</span><span>一人一档材料包</span><span>导入导出</span><span>备份恢复</span><span>数据健康</span><span>.ewclass 班级交接</span><span>AI 只写提案</span><span>v6.2.0</span>
+    <span>本机运行</span><span>离线可用</span><span>班委首启引导</span><span>学生档案</span><span>成绩</span><span>考勤</span><span>谈话</span><span>预警</span><span>待办</span><span>资助</span><span>党团</span><span>荣誉</span><span>评议时间线</span><span>宽屏工作区</span><span>材料归档</span><span>一人一档材料包</span><span>导入导出</span><span>备份恢复</span><span>数据健康</span><span>.ewclass 班级交接</span><span>AI 只写提案</span><span>v6.3.0</span>
   </div>
 </div></div>
 
@@ -3235,7 +3235,7 @@ footer{padding:34px 0 26px;background:rgba(255,255,255,.45);border-top:1px solid
 
 <!-- 收尾 CTA -->
 <section id="cta" aria-labelledby="cta-title"><div class="wrap"><div class="cta-card reveal">
-  <span class="cta-kicker">本机运行 · 离线可用 · v6.2.0</span>
+  <span class="cta-kicker">本机运行 · 离线可用 · v6.3.0</span>
   <h2 id="cta-title">学生工作，不该散在群和表里。</h2>
   <p>档案、考勤、评议、材料与 AI 都装进一台电脑；把时间，还给学生。</p>
   <div class="cta-actions">
@@ -3279,7 +3279,7 @@ footer{padding:34px 0 26px;background:rgba(255,255,255,.45);border-top:1px solid
 <footer>
   <div class="wrap foot-min">
     <div class="fm-line fm-main">
-      <b>教育工作台</b><span>v6.2.0</span>
+      <b>教育工作台</b><span>v6.3.0</span>
       <a href="#matrix">产品矩阵</a>
       <a href="#ai">AI 工作方式</a>
       <a href="#tiers">授权档位</a>

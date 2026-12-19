@@ -1,41 +1,39 @@
-# 辅导员工作平台 v6.2.0 发布说明
+# 辅导员工作平台 v6.3.0 发布说明
 
-- 版本：6.2.0
-- 构建时间：2026/11/20 17:02:04
+- 版本：6.3.0
+- 构建时间：2026/12/19 20:55:00
 
 ## 班内同步验收状态
 - 预览（尚未真机签字；验收清单见 docs/operations/cadre-collab-two-machine-checklist.md）
 
 ## 安装包
-- 不含模型：edu-workbench-6.2.0-setup.exe（约 232MB）
+- 不含模型：edu-workbench-6.3.0-setup.exe（约 209MB）
 - 模型在「本地模型」页下载到用户目录；断网机器可把 .gguf 拷到
   `%APPDATA%\edu-workbench\models\<档位>\` 手动安装（目录名是 package.json 的 name）。
 
 ## 统一包（首次安装）
-- 统一包：`release-unified/edu-workbench-6.2.0-setup.exe`（品牌「教育工作台」，安装时选角色）。
+- 统一包：`release-unified/edu-workbench-6.3.0-setup.exe`（品牌「教育工作台」，安装时选角色）。
 - 首次安装用统一包；统一包装的机器**继续用统一包更新**（latest-unified.yml → edu-workbench-unified-setup.exe，安装器保留已选角色），独立包装的机器走各自产品更新包。
 
 ## 本次变更
-- 体验体检 19 项全部落地：AI 面板与模型页改说人话（快速问答免模型、AI 加速更快/较慢），班委端冲突提示改为「两台设备改了同一条」
-- 学生页搜索支持整名拼音首字母（zw 找到张伟）与姓氏全拼（zhang）、复姓（ouyang）；对列步骤明示自动匹配了几项
-- 首页「记谈话」标注一条直达 AI 的最短路径；今日待办勾选后标题显示「已完成 2/5」，办完给一句收尾
-- 考勤批量条首次出现给一句按法说明，批量登记完成按类型回显；所有录入弹窗支持回车提交（多行输入除外）
-- 模型下载显示预计剩余时间；备份成功提示带体积与「另存一份」建议；恢复口令输错可重试，并说明没有找回通道
-- AI 新增家长电话、心理摸排、家庭困难三个查询工具，模型回答这些问题不再只能放弃
-- 开发工具链升级到 Vitest 5 与 Electron 45 等 8 个大版本；开发依赖漏洞从 17 项（含 2 个高危）降到 10 项低风险、0 高危
-- 新增可勾选的发布检查单与升级、同步自动化预检，发布后的补证材料有固定模板
+- 新增综合素质测评（综测）模块：辅导员端「综测复核」按学校测评办法计分与复核，学生端「我的综测申报」支持按期提交材料并查看进度
+- 综测与成绩导入支持未知表头逐列确认、AI 映射建议与专业成绩宽表，专业排名统计更完整
+- 班干部账号、登录与职务权限统一由辅导员下发，班干部端新增公告通知、任务收集、申请审批与学生「我的」首页
+- 班内协作与班级交接包增加设备签名校验，同步设备被撤销或会话过期时给出明确状态并停止后台轮询
+- 导入与批量写入统一经过写权限闸门，敏感信息默认打码展示，导出需二次确认并留痕
+- 修复启动失败无提示、更新失败无记录与班内协同握手失效等问题
 
 ## 更新源（GitHub Releases）
 把版本化安装包、blockmap、latest.yml、两个固定名安装包和 SHA256SUMS 六项资产一起上传到 KongDeShang/fudaoyuan-releases 的 Release：
 
 ```
-gh release create v6.2.0 --repo KongDeShang/fudaoyuan-releases --notes-file RELEASE_NOTES.md \
-  release/edu-workbench-6.2.0-setup.exe release/latest.yml release/edu-workbench-6.2.0-setup.exe.blockmap \
+gh release create v6.3.0 --repo KongDeShang/fudaoyuan-releases --notes-file RELEASE_NOTES.md \
+  release/edu-workbench-6.3.0-setup.exe release/latest.yml release/edu-workbench-6.3.0-setup.exe.blockmap \
   release/edu-workbench-setup.exe release/edu-workbench-unified-setup.exe release/latest-unified.yml release/SHA256SUMS.txt
 ```
 
 - 缺最新版本的 latest.yml → 客户端查不到更新（状态变成 no-source）；
-- 缺 .blockmap → 差分下载静默退化成全量下载（约 232MB，用户白下）；
+- 缺 .blockmap → 差分下载静默退化成全量下载（约 209MB，用户白下）；
 - 缺固定名安装包 → 落地页“始终下载最新”链接 404；
 - 缺 SHA256SUMS.txt → 用户无法在下载前核对安装包；
 - **不要删除旧版本的 Release** —— 旧 blockmap 是差分下载的另一半。
@@ -44,9 +42,9 @@ gh release create v6.2.0 --repo KongDeShang/fudaoyuan-releases --notes-file RELE
 把班委端安装包同样上传到 KongDeShang/fudaoyuan-cadre-releases 的 Release（存量班委端安装靠它更新）：
 
 ```
-gh release create v6.2.0-cadre --repo KongDeShang/fudaoyuan-cadre-releases --title "班干部工作平台 v6.2.0" \
-  release-cadre/class-cadre-workbench-6.2.0-setup.exe release-cadre/latest.yml \
-  release-cadre/class-cadre-workbench-6.2.0-setup.exe.blockmap release-cadre/class-cadre-workbench-setup.exe release-cadre/SHA256SUMS.txt
+gh release create v6.3.0-cadre --repo KongDeShang/fudaoyuan-cadre-releases --title "班干部工作平台 v6.3.0" \
+  release-cadre/class-cadre-workbench-6.3.0-setup.exe release-cadre/latest.yml \
+  release-cadre/class-cadre-workbench-6.3.0-setup.exe.blockmap release-cadre/class-cadre-workbench-setup.exe release-cadre/SHA256SUMS.txt
 ```
 
 ## 网页下载链接
