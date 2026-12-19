@@ -314,6 +314,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onDone: (cb) => subscribe('llm:done', cb)
   },
 
+  // 云模型 Provider（DeepSeek / 通义千问 OpenAI 兼容）。
+  // Key 只在主进程凭据仓；渲染层拿到的 providers 列表是掩码（不含 key）。
+  cloud: {
+    providers: () => ipcRenderer.invoke('cloud:providers'),
+    saveProvider: (payload) => ipcRenderer.invoke('cloud:saveProvider', payload),
+    updateFlags: (payload) => ipcRenderer.invoke('cloud:updateFlags', payload),
+    removeProvider: (payload) => ipcRenderer.invoke('cloud:removeProvider', payload),
+    clearKey: (payload) => ipcRenderer.invoke('cloud:clearKey', payload),
+    test: (payload) => ipcRenderer.invoke('cloud:test', payload),
+    chat: (payload) => ipcRenderer.invoke('cloud:chat', payload),
+    cancel: () => ipcRenderer.invoke('cloud:cancel'),
+    onProgress: (cb) => subscribe('cloud:progress', cb),
+    onDone: (cb) => subscribe('cloud:done', cb)
+  },
+
   // 语义检索（bge embedding，随包只读）。embed 收 { texts: string[] }。
   embedding: {
     status: () => ipcRenderer.invoke('embedding:status'),

@@ -23,6 +23,14 @@ export function createStudentSlice({ students, alumni, markDirty }) {
     [...studentNameIndex.value.keys()].filter(n => n.length >= 2).sort((a, b) => b.length - a.length)
   )
 
+  // 按学号反查学生（很多挂学生记录表只有学号、没有姓名，展示与头像都要靠它回查档案）。
+  const studentNoIndex = computed(() => {
+    const map = new Map()
+    for (const s of students.value) if (s?.studentNo && !map.has(String(s.studentNo))) map.set(String(s.studentNo), s)
+    for (const s of alumni.value) if (s?.studentNo && !map.has(String(s.studentNo))) map.set(String(s.studentNo), s)
+    return map
+  })
+
   const classList = computed(() =>
     sortClasses([...new Set(students.value.map(s => s.class).filter(Boolean))])
   )
@@ -37,6 +45,21 @@ export function createStudentSlice({ students, alumni, markDirty }) {
   function studentByName(name) {
     if (!name) return null
     return studentNameIndex.value.get(name) || null
+  }
+
+  function studentByNo(no) {
+    if (!no) return null
+    return studentNoIndex.value.get(String(no)) || null
+  }
+
+  /**
+   * 同时读「姓名」和「学号」两种身份反查档案：给定一个可能是姓名、也可能是学号的值，
+   * 先按姓名查，查不到再按学号查。用于展示与头像回查——规避「只有学号 / 姓名学号映射
+   * 颠倒时把学号当姓名显示、头像灰白」的问题。
+   */
+  function studentByIdentity(identity) {
+    if (!identity) return null
+    return studentByName(identity) || studentByNo(identity)
   }
 
   function classOf(name) {
@@ -66,7 +89,7 @@ export function createStudentSlice({ students, alumni, markDirty }) {
   }
 
   return {
-    studentNameIndex, enrolledNameIndex, studentNames, classList,
-    studentLabel, studentByName, classOf, genderOf, graduateStudents
+    studentNameIndex, enrolledNameIndex, studentNames, studentNoIndex, classList,
+    studentLabel, studentByName, studentByNo, studentByIdentity, classOf, genderOf, graduateStudents
   }
 }

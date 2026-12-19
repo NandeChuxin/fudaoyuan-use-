@@ -8,7 +8,7 @@
 
 
 const electron = require('electron')
-const { app, BrowserWindow, shell, dialog, session, crashReporter, Menu } = electron
+const { app, BrowserWindow, shell, dialog, session, crashReporter, Menu, safeStorage } = electron
 /** @type {any} */
 const ipcMain = electron.ipcMain
 /** @type {any} */
@@ -39,6 +39,8 @@ const { createAssertTrusted, DEV_ORIGIN } = require('./trust')
 const { createSingleInstanceGuard } = require('./singleInstance')
 const { registerAppIpc } = require('./appIpc')
 const { registerLlmIpc, runSelfVerify, disposeSession, releaseTierForRemoval } = require('./llm/llmEngine')
+const { registerCloudModelIpc } = require('./llm/cloudModel/cloudModelIpc')
+const { createCloudCredStore } = require('./llm/cloudModel/cloudCredStore')
 const { registerEmbeddingIpc, disposeEmbeddingContext } = require('./llm/embeddingEngine')
 const { registerModelsIpc } = require('./llm/modelManager')
 const { registerBackupIpc } = require('./backupIpc')
@@ -634,6 +636,19 @@ function registerIpc() {
   // 本地模型引擎（node-llama-cpp，仅主进程）。
   // assertTrusted 由这里传入 —— 引擎内不再复制一份来源校验，避免同一段规则两处维护。
   registerLlmIpc({ ipcMain: ipc, assertTrusted })
+
+  // 云模型 Provider（DeepSeek / 通义千问 OpenAI 兼容）。Key 只住主进程凭据仓
+  // （safeStorage 系统凭据加密），渲染层只拿掩码；出网点过 netGuard('cloud')。
+  // safeStorage 可能不可用（极端环境）：credStore 内部降级为仅内存、不落盘 Key。
+  registerCloudModelIpc({
+    ipcMain: ipc,
+    assertTrusted,
+    netGuard,
+    credStore: createCloudCredStore({
+      userDataDir: () => app.getPath('userData'),
+      safeStorage: safeStorage && typeof safeStorage.encryptString === 'function' ? safeStorage : null
+    })
+  })
 
   // 语义检索引擎（bge embedding，随包只读）。与生成模型各自独立上下文，按需卸载。
   registerEmbeddingIpc({ ipcMain: ipc, assertTrusted })

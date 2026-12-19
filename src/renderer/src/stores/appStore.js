@@ -36,7 +36,8 @@ export const useAppStore = defineStore('app', () => {
     party, org, focus, psych, meeting, safety, tasks, taskCollections, taskSubmissions,
     announcements, applications, applicationSteps, talks, node,
     graduate, alumni, policy, feedSources, feedItems, workSummaries, attachments,
-    reviewRounds, partyMeetings, majorScores, materials
+    reviewRounds, partyMeetings, majorScores, majorZongce, materials,
+    zongcePeriods, zongceConfigs, zongceDeclarations
   } = createRecordSlices()
 
   const {
@@ -58,7 +59,8 @@ export const useAppStore = defineStore('app', () => {
     announcements, applications, applicationSteps, talks, node,
     graduate, alumni, policy, feedSources, feedItems,
     settings, custom, seatPlan, cryptoVault, logs, syncState, conversations, drafts, workSummaries, attachments,
-    reviewRounds, partyMeetings, majorScores, materials
+    reviewRounds, partyMeetings, majorScores, majorZongce, materials,
+    zongcePeriods, zongceConfigs, zongceDeclarations
   }
 
   /** @type {any} */
@@ -149,7 +151,7 @@ export const useAppStore = defineStore('app', () => {
         }
         return true
       }
-      if (collection !== 'zongce') return false
+      if (collection !== 'zongce' && collection !== 'zongceDeclarations') return false
       const name = String(input?.record?.studentName || input?.patch?.studentName || '')
       const student = studentSlice.studentByName(name)
       return !!student &&
@@ -165,7 +167,8 @@ export const useAppStore = defineStore('app', () => {
     tasks, taskCollections, taskSubmissions, announcements, applications, applicationSteps, talks, node,
     graduate, alumni, policy, feedSources, feedItems,
     settings, custom, seatPlan, cryptoVault, logs, syncState, conversations, drafts, workSummaries,
-    attachments, reviewRounds, partyMeetings, majorScores, materials,
+    attachments, reviewRounds, partyMeetings, majorScores, majorZongce, materials,
+    zongcePeriods, zongceConfigs, zongceDeclarations,
     // 别名
     comp_awards: compAwards,
     comp_works: compWorks,
@@ -186,6 +189,8 @@ export const useAppStore = defineStore('app', () => {
 
     studentLabel: studentSlice.studentLabel,
     studentByName: studentSlice.studentByName,
+    studentByNo: studentSlice.studentByNo,
+    studentByIdentity: studentSlice.studentByIdentity,
     classOf: studentSlice.classOf,
     genderOf: studentSlice.genderOf,
     /**

@@ -102,9 +102,9 @@
         <button
           type="button"
           class="chat-composer__upload"
-          :title="busy ? '当前正在处理，请稍候再上传' : '上传名单 / 表格文件，让 AI 整理并导入'"
-          aria-label="上传名单或表格文件"
-          :disabled="busy"
+          :title="canImportFiles ? (busy ? '当前正在处理，请稍候再上传' : '上传名单 / 表格文件，让 AI 整理并导入') : '当前身份为只读，不能通过 AI 导入文件'"
+          :aria-label="canImportFiles ? '上传名单或表格文件' : '当前身份不能导入文件'"
+          :disabled="busy || !canImportFiles"
           @click="chooseImportFile"
         ><el-icon><Paperclip /></el-icon></button>
         <input
@@ -183,6 +183,7 @@ import { buildProactiveSuggestions, dismissSuggestion } from '../../utils/ai/pro
 import { shapeLenses, bubbleNote } from '../../utils/ai/answerShape'
 import { splitNumbers, cardTitleRedundant, hasDetail } from '../../utils/ai/answerLayout'
 import { useTierStore } from '../../features/tierStore'
+import { aiAccessProfile } from '../../features/aiAccess'
 // 批次 8：开场「上次聊到」与常问记忆外显
 import { loadSessions } from '../../utils/ai/conversation'
 import { readMemory, forget, writeMemory } from '../../utils/ai/memory'
@@ -817,7 +818,15 @@ function importCardStatus(msg, prop) {
   return p.status
 }
 const importFileInput = ref(null)
+// AI 导入能力（2026-12 权限模型）：普通学生/无导入职责的班干部禁用上传入口。
+// 真实拦截仍在 ai/import/service 的工具执行层，这里只是前端显示层（任务四.2）。
+const aiProfile = computed(() => aiAccessProfile())
+const canImportFiles = computed(() => aiProfile.value.canImport)
 function chooseImportFile() {
+  if (!canImportFiles.value) {
+    ElMessage.info('当前身份为只读，不能通过 AI 导入文件。如需导入请联系辅导员或对应班委。')
+    return
+  }
   if (busy.value) {
     ElMessage.info('上一条还在处理，请稍候再上传')
     return

@@ -43,8 +43,12 @@ export const DEMO_CLEARED_COLLECTIONS = [
   'announcements', 'taskCollections', 'taskSubmissions', 'applications', 'applicationSteps',
   // Q-5：专业成绩池是导入数据，生成演示时一并清掉（演示班只体验本班）。
   'majorScores',
+  // 专业综测池同理：跨班综测成绩是导入数据，演示时不伪造。
+  'majorZongce',
   // 上传材料是用户文件的原样快照，演示数据不伪造、也不保留旧材料。
-  'materials'
+  'materials',
+  // 综测申报周期/配置/学生申报是用户自己写的业务数据，生成示例数据时只清空。
+  'zongcePeriods', 'zongceConfigs', 'zongceDeclarations'
 ]
 export const DEMO_GENERATED_OBJECTS = ['settings', 'seatPlan']
 export const DEMO_CLEARED_OBJECTS = ['custom', 'syncState', 'cryptoVault'] // cryptoVault：演示工作区不带数据加密信封

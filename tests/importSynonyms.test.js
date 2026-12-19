@@ -43,4 +43,29 @@ describe('刻意的保守：不同义的列不硬塞', () => {
     expect(match(DATA_SHEETS.students, '考生号')).toBe(null)
     expect(match(DATA_SHEETS.students, '准考证号')).toBe(null)
   })
+
+  // 成绩导入：2 字短词（班级/课程/成绩）不再"包含匹配"到语义不同的复合列，
+  // 否则「成绩」与「补考成绩」两列同现时，后一列会静默覆盖总评，全程无提示。
+  it('成绩表：班级排名/课程性质/补考成绩等复合列不误认成正式字段', () => {
+    expect(match(DATA_SHEETS.scores, '班级排名')).toBe(null)
+    expect(match(DATA_SHEETS.scores, '课程性质')).toBe(null)
+    expect(match(DATA_SHEETS.scores, '补考成绩')).toBe(null)
+    expect(match(DATA_SHEETS.scores, '重修成绩')).toBe(null)
+    expect(match(DATA_SHEETS.scores, '实验成绩')).toBe(null)
+    expect(match(DATA_SHEETS.scores, '期中成绩')).toBe(null)
+  })
+
+  // 带括号的表头，主词仍要认得（括号里的「必填」只是说明，不是表头本身）。
+  it('成绩表：带括号补充说明的表头仍按主词认', () => {
+    expect(match(DATA_SHEETS.scores, '姓名（必填）')).toBe('studentName')
+    expect(match(DATA_SHEETS.scores, '学号（必填）')).toBe('studentNo')
+    expect(match(DATA_SHEETS.scores, '成绩（百分制）')).toBe('score')
+  })
+
+  // 常见的合法叫法不能被上面的保守误伤。
+  it('成绩表：「课程名」「课程名称」等合法叫法仍认到科目', () => {
+    expect(match(DATA_SHEETS.scores, '课程名')).toBe('subject')
+    expect(match(DATA_SHEETS.scores, '课程名称')).toBe('subject')
+    expect(match(DATA_SHEETS.scores, '总评分数')).toBe('score')
+  })
 })

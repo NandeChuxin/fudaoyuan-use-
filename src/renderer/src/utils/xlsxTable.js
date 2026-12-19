@@ -5,6 +5,8 @@
  * ================================================== */
 // @ts-check —— 这个文件参与 `npm run typecheck`（见 tsconfig.json 的说明）
 
+import { matrixToTable } from './headerDetect'
+
 /**
  * Excel 原始表格解析的纯函数核（G-9）。
  *
@@ -67,9 +69,12 @@ export function xlsxBufferToMatrices(XLSX, buffer) {
 /**
  * Excel 文件 → 原始表格（第一个工作表）。
  *
+ * 表头行自动探测（G-10）：第一行可能是标题/说明/空行，真正的列名在下面一两行；
+ * 由 utils/headerDetect.js 挑出最像表头的那一行，上方内容不进数据，下方才是数据行。
+ *
  * @param {any} XLSX SheetJS 模块（命名空间，带 read / utils / SheetNames）
  * @param {ArrayBuffer} buffer 文件内容
- * @returns {{headers: string[], rows: any[][], lines: number[]}}
+ * @returns {{headers: string[], rows: any[][], lines: number[], headerLine?: number}}
  */
 export function xlsxBufferToTable(XLSX, buffer) {
   // cellDates：把日期单元格还原成 Date，否则读出来是序列号（2006-01-15 → 38732），
@@ -79,12 +84,16 @@ export function xlsxBufferToTable(XLSX, buffer) {
   const data = XLSX.utils.sheet_to_json(sheet, { header: 1 })
   if (data.length < 2) return { headers: [], rows: [], lines: [] }
 
-  const headers = data[0].map((/** @type {any} */ h) => String(h ?? ''))
-  const rows = []
-  const lines = []
-  for (let i = 1; i < data.length; i++) {
-    rows.push((data[i] || []).map(xlsxCellValue))
-    lines.push(i + 1) // 表格里的第几行（表头是第 1 行）
-  }
-  return { headers, rows, lines }
+  /** @type {any[][]} */
+  const matrix = data.map(/** @param {any} row */ row =>
+    (Array.isArray(row) ? row : []).map(xlsxCellValue)
+  )
+  // sheet 可能不从第 1 行开始（前面有空行/标题占位），lineOffset 让它报错行号仍指向原文件。
+  let lineOffset = 0
+  try {
+    const range = XLSX.utils.decode_range(sheet['!ref'] || 'A1')
+    lineOffset = Number(range.s.r) || 0
+  } catch (_) { /* 保留 0 */ }
+  const result = matrixToTable(matrix, { lineOffset })
+  return { headers: result.headers, rows: result.rows, lines: result.lines, headerLine: result.headerLine }
 }

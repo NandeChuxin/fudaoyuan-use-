@@ -354,6 +354,86 @@ export function buildClassZongceStats(names, zMetrics, term) {
   }
 }
 
+/* ─────────────────────── 专业排名（跨班） ─────────────────────── */
+
+/**
+ * 把「专业成绩池」记录按学生聚合成专业排名。
+ *
+ * 根因：专业排名以前只用名册里的学生名单（只覆盖当前一个班），而上传的专业成绩表
+ * 里含整个专业的多个班；于是「上传了全专业数据、页面却只显示一个班」。这里把传入的
+ * 记录（可跨班）按学生姓名聚合，加权平均分（有学分按分数学分加权，无学分退化为简单
+ * 均值）排序后给名次。
+ *
+ * @param {any[]} records
+ * @param {{major?: string, term?: string, classOf?: (name:string)=>string,
+ *   resolveName?: (name?:string, no?:string)=>string}} [options]
+ */
+export function buildMajorAcademicRanks(records, options = {}) {
+  const { major = '', term = '', classOf, resolveName } = options
+  const byStudent = new Map()
+  for (const r of (records || [])) {
+    if (major && String(r.major || '') && String(r.major) !== major) continue
+    if (term && String(r.term || '') && String(r.term) !== term) continue
+    // 同时读学号与姓名：优先用档案解析出的真实姓名（resolveName 按学号/姓名回查），
+    // 否则回落到记录里自带的姓名/学号，避免「只有学号时把学号当姓名显示」。
+    const resolved = typeof resolveName === 'function' ? resolveName(r.studentName, r.studentNo) : ''
+    const name = String(resolved || r.studentName || r.studentNo || '').trim()
+    const v = Number(r.score)
+    if (!name || !Number.isFinite(v)) continue
+    let b = byStudent.get(name)
+    if (!b) {
+      const cls = String(r.className || (typeof classOf === 'function' ? classOf(name) : '') || '')
+      b = { name, cls, sum: 0, creditSum: 0, n: 0 }
+      byStudent.set(name, b)
+    }
+    if (!b.cls && r.className) b.cls = String(r.className)
+    const c = Number(r.credit)
+    if (Number.isFinite(c) && c > 0) { b.sum += v * c; b.creditSum += c; b.n += 1 }
+    else { b.sum += v; b.n += 1 }
+  }
+  const rows = [...byStudent.values()].map((b) => ({
+    name: b.name,
+    cls: b.cls,
+    avg: b.creditSum > 0 ? Math.round((b.sum / b.creditSum) * 10) / 10 : (b.n > 0 ? Math.round((b.sum / b.n) * 10) / 10 : 0)
+  }))
+  rows.sort((a, b) => (b.avg - a.avg) || String(a.name).localeCompare(String(b.name), 'zh-Hans-CN', { numeric: true }))
+  return rows.map((r, i) => ({ ...r, rank: i + 1 }))
+}
+
+/**
+ * 把「专业综测池」记录按学生聚合成专业综测排名（按总分的多学期均值）。
+ * @param {any[]} records
+ * @param {{major?: string, term?: string, classOf?: (name:string)=>string,
+ *   resolveName?: (name?:string, no?:string)=>string}} [options]
+ */
+export function buildMajorZongceRanks(records, options = {}) {
+  const { major = '', term = '', classOf, resolveName } = options
+  const byStudent = new Map()
+  for (const r of (records || [])) {
+    if (major && String(r.major || '') && String(r.major) !== major) continue
+    if (term && String(r.term || '') && String(r.term) !== term) continue
+    const resolved = typeof resolveName === 'function' ? resolveName(r.studentName, r.studentNo) : ''
+    const name = String(resolved || r.studentName || r.studentNo || '').trim()
+    const v = Number(r.total)
+    if (!name || !Number.isFinite(v)) continue
+    let b = byStudent.get(name)
+    if (!b) {
+      const cls = String(r.className || (typeof classOf === 'function' ? classOf(name) : '') || '')
+      b = { name, cls, sum: 0, n: 0 }
+      byStudent.set(name, b)
+    }
+    if (!b.cls && r.className) b.cls = String(r.className)
+    b.sum += v; b.n += 1
+  }
+  const rows = [...byStudent.values()].map((b) => ({
+    name: b.name,
+    cls: b.cls,
+    total: b.n > 0 ? Math.round((b.sum / b.n) * 10) / 10 : 0
+  }))
+  rows.sort((a, b) => (b.total - a.total) || String(a.name).localeCompare(String(b.name), 'zh-Hans-CN', { numeric: true }))
+  return rows.map((r, i) => ({ ...r, rank: i + 1 }))
+}
+
 /* ─────────────────────── 成绩明细（抽屉） ─────────────────────── */
 
 /**

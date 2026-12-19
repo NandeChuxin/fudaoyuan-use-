@@ -169,7 +169,7 @@ describe('AI 文件导入服务：确认前不写库，确认后走 mutation + �
     expect(globalThis.__importStore.lastBatch).toBeNull()
   })
 
-  it('没有对应业务模板时，材料按上传字段原样预览，确认后进入 materials 并可撤销', async () => {
+  it('识别不出业务模块时，不再静默存材料，改为列候选模块让用户选择', () => {
     const store = globalThis.__importStore
     const first = createImportProposal({
       table: table(['形象分', '附加说明'], [['95', '原值']]),
@@ -177,22 +177,25 @@ describe('AI 文件导入服务：确认前不写库，确认后走 mutation + �
       userText: ''
     })
     const draft = first.draft
-    expect(draft.kind).toBe('ready')
-    expect(draft.collection).toBe('materials')
-    expect(draft.material).toBe(true)
+    // A1：不再是 materials「原样保存」，而是问用户导入到哪个业务模块
+    expect(draft.kind).toBe('questions')
+    expect(draft.questions[0].key).toBe('collection')
+    expect(draft.questions[0].options.length).toBeGreaterThan(0)
+    // 候选里不包含 materials（禁止把表格只当材料保存）
+    expect(draft.questions[0].options.every((o) => o.value !== 'materials')).toBe(true)
     expect(store.materials).toHaveLength(0)
-    expect(draft.plan.operations[0].record.content.columns).toEqual(['形象分', '附加说明'])
-    expect(draft.plan.operations[0].record.content.rows[0].values).toEqual(['95', '原值'])
+  })
 
-    const r = await confirmImportProposal(first.id)
-    expect(r.ok).toBe(true)
-    expect(store.materials).toHaveLength(1)
-    expect(store.materials[0].content.columns).toEqual(['形象分', '附加说明'])
-    expect(store.lastBatch.options.reason).toBe('ai-import:materials')
-    expect(store.lastBatch.operations[0].collection).toBe('materials')
-
-    const undo = store.restoreImport(r.logId)
-    expect(undo.ok).toBe(true)
+  it('用户选定业务模块后，走该模块的导入（不再是材料）', () => {
+    const store = globalThis.__importStore
+    const first = createImportProposal({
+      table: table(['楼栋', '宿舍号', '姓名'], [['1号楼', '302', '张伟']]),
+      fileName: '宿舍名单.xlsx',
+      userText: ''
+    })
+    // 宿舍表能识别到 dorm，直接走 dorm 模块导入（不是材料）
+    expect(first.draft.collection).toBe('dorm')
+    expect(first.draft.material).toBeFalsy()
     expect(store.materials).toHaveLength(0)
   })
 

@@ -16,15 +16,16 @@
 
 import { useAppStore } from '../../stores/appStore'
 import { resolveClassScope, scopedStoreForAi } from '../../ai-core/classScope'
-import { canAccessDomain, canWriteRecords, COLLECTION_TO_MODULE, viewerRole } from '../../features/accessControl'
+import { checkAiAccessForCollection } from '../../features/aiAccess'
 import { getSheet } from '../../utils/dataSheets'
 import { createImportRecoveryPoint } from '../../utils/importRecovery'
 import { logChangeTo } from '../../utils/operationLog'
 import { uid } from '../../utils/dates'
-import { buildMaterialRecord, buildMaterialSheet, materialContentMatches } from '../../utils/materialImport'
 import { matchImportHeaderDetailed } from '../../utils/importAliases'
 import { isElectron } from '../../utils/ebridge'
-import { detectImportTarget, buildImportPlan } from './plan'
+import { detectImportTarget, buildImportPlan, aiImportTargets } from './plan'
+import { asMajorZongceWide, parseMajorZongceWide, majorZongceStartYear, computeMajorZongceYear } from '../../utils/majorZongceWide'
+import { termOptions } from '../../utils/term'
 import { importQueue as queue, nextImportId, isImportPending, expireOrphanImports, resetImportQueue } from './queue'
 
 function normalizeTable(table) {
@@ -61,65 +62,100 @@ export function tableFromObjects(objects) {
 }
 
 /**
- * 把上传文件整理成"材料快照"导入计划：不经过 DATA_SHEETS、不改字段名、不补默认字段。
- * 这是在识别不出业务模块时的唯一兜底，不是第二套字段映射。
+ * 识别不出唯一业务模块时，让用户「选择导入模块」的确认问题（不再是静默存材料）。
+ *
+ * 候选顺序：识别到的高分局列前、其余可选业务模块补齐在后；至少给出全部可导入模块。
+ * 用户选定后走 refineImportProposal 的 `collection` 答案重新整理，真正进入该模块导入。
+ *
+ * @param {string} fileName
+ * @param {number} totalRows
+ * @param {Array<{collection:string,label:string,score?:number}>} [hints] 识别到的高分候选
+ * @returns {{kind:'questions', collection:'', label:string, title:string, fileName:string,
+ *   summary:string, stats:object, questions:Array<object>, skippedRows:any[], failures:any[],
+ *   warnings:any[], changes:any[]}}
  */
-function materialDraftForEntry(entry, store) {
-  const table = entry.table || { headers: [], rows: [], lines: [] }
-  const totalRows = (table.rows || []).length
-  const doc = buildMaterialSheet({
-    matrix: [table.headers, ...table.rows],
-    lines: [1, ...(table.lines.length ? table.lines : table.rows.map((_, i) => i + 2))],
-    headerRow: 0
-  })
-  const candidate = buildMaterialRecord({
-    fileName: entry.fileName,
-    fileType: String(entry.content?.fileType || ''),
-    sheetName: String(entry.content?.sheetName || entry.fileName),
-    view: doc,
-    id: uid('material')
-  })
-  const duplicate = (store.materials || []).some(existing => materialContentMatches(existing, candidate))
-  const stats = {
-    totalRows,
-    validRows: duplicate ? 0 : totalRows,
-    added: duplicate ? 0 : totalRows,
-    updated: 0,
-    skipped: duplicate ? totalRows : 0,
-    failed: 0,
-    duplicates: duplicate ? totalRows : 0,
-    unchanged: 0,
-    warnings: 0,
-    rooms: 0,
-    students: 0
+function targetSelectionDraft(fileName, totalRows, hints = []) {
+  const ranked = (hints || []).map((h) => ({ collection: h.collection, label: h.label }))
+  const seen = new Set(ranked.map((h) => h.collection))
+  for (const t of aiImportTargets()) {
+    if (seen.has(t.collection)) continue
+    seen.add(t.collection)
+    ranked.push(t)
   }
+  const options = ranked.map((t) => ({ value: t.collection, label: t.label }))
   return {
-    kind: duplicate ? 'invalid' : 'ready',
-    collection: 'materials',
-    label: '上传材料',
-    title: '上传材料原样导入',
-    fileName: entry.fileName,
-    material: true,
-    summary: duplicate
-      ? `已读取《${entry.fileName}》共 ${totalRows} 行；本机已有内容完全相同的材料，本次不会重复写入。字段名、列顺序与内容保持不变。`
-      : `系统里没有明确对应的业务模板，按上传文件原样处理：${totalRows} 行、${(table.headers || []).length} 列。字段名、列顺序与值都不改写，不补默认字段。确认后才会写入；导入前会自动备份，可整体撤销。`,
-    stats,
-    questions: [],
-    skippedRows: duplicate ? [{ line: 1, reason: '内容与已有材料完全相同' }] : [],
+    kind: 'questions',
+    collection: '',
+    label: '选择导入模块',
+    title: '选择导入模块',
+    fileName,
+    summary: `已读取《${fileName}》共 ${totalRows} 行，但没能确定它属于哪个业务模块。请选择要导入到哪个模块（选定后才能生成预览并写库，不会被当作纯材料保存）。`,
+    stats: {
+      totalRows, validRows: 0, added: 0, updated: 0, skipped: 0,
+      failed: 0, duplicates: 0, unchanged: 0, warnings: 0, rooms: 0, students: 0
+    },
+    questions: [
+      {
+        key: 'collection',
+        label: '导入到哪个模块？',
+        type: 'select',
+        options,
+        value: ''
+      }
+    ],
+    skippedRows: [],
     failures: [],
     warnings: [],
-    changes: duplicate ? [] : [{
-      label: entry.fileName,
-      old: '',
-      new: `${totalRows} 行、${(table.headers || []).length} 列：${(table.headers || []).slice(0, 6).join('、')}`
-    }],
-    preparedRows: doc.rows,
-    lines: doc.rows.map(row => row.line),
-    plan: {
-      operations: duplicate ? [] : [{ type: 'create', collection: 'materials', record: candidate }],
-      stat: { added: duplicate ? 0 : 1, updated: 0, skipped: 0, undo: { addedIds: duplicate ? [] : [(candidate.id || '')], updated: [] } },
-      records: duplicate ? [] : [candidate]
-    }
+    changes: []
+  }
+}
+
+/**
+ * 专业/班级表格分不出「综测成绩」还是「学业成绩」时的二选一确认。
+ *
+ * 病根：旧逻辑只要文件名带「专业」就把整份表导进专业综测（majorZongce），
+ * 于是「专业学业成绩表」也被导进综测。这里在真正执行前先问清楚，用户选了
+ * 哪一类才落到对应的集合里（综测 → majorZongce/zongce，学业 → majorScores/scores），
+ * 未选之前不生成任何落库计划（kind 是 questions，不是 ready）。
+ *
+ * @param {string} fileName
+ * @param {number} totalRows
+ * @param {Array<{collection:string,label?:string}>} candidates 检测出的候选（用于确定落哪个集合）
+ */
+function scoreTypeQuestionDraft(fileName, totalRows, candidates = []) {
+  const names = new Set((candidates || []).map((c) => c.collection))
+  // 综测一族与学业一族各自的落库集合：优先跨班（major*），没有才落单班（zongce/scores）。
+  const zongceTarget = names.has('majorZongce') ? 'majorZongce' : 'zongce'
+  const academicTarget = names.has('majorScores') ? 'majorScores' : 'scores'
+  return {
+    kind: 'questions',
+    collection: '',
+    label: '确认成绩类型',
+    title: '这是一份综测成绩还是学业成绩？',
+    fileName,
+    summary: `已读取《${fileName}》共 ${totalRows} 行，但它既可能是综测成绩、也可能是学业成绩，仅凭列名分不出。请先确认本次导入的是哪一类，确认后才会按对应类型生成导入预览并写库 —— 未确认前不会导入任何数据。`,
+    stats: {
+      totalRows, validRows: 0, added: 0, updated: 0, skipped: 0,
+      failed: 0, duplicates: 0, unchanged: 0, warnings: 0, rooms: 0, students: 0
+    },
+    questions: [
+      {
+        key: 'scoreType',
+        label: '本次导入的是？',
+        type: 'select',
+        options: [
+          { value: 'zongce', label: '综测成绩' },
+          { value: 'academic', label: '学业成绩' }
+        ],
+        value: ''
+      }
+    ],
+    skippedRows: [],
+    failures: [],
+    warnings: [],
+    changes: [],
+    // 供 refineImportProposal 回填到 entry.collection 的映射（两个候选集合）。
+    scoreTypeMap: { zongce: zongceTarget, academic: academicTarget }
   }
 }
 
@@ -135,13 +171,24 @@ function mapRowsToFieldKeys(sheet, table, settings) {
     if (hit && hit.field) fields.add(hit.field)
   }
   const keyFields = [...(sheet.key || []), ...(sheet.keyAlt || [])]
+  // 挂在学生身上的表（成绩/综测/考勤…）认人只靠「姓名」就够（prepareRow 会按
+  // studentName 反查学生名单，唯一命中即认；学号是可选列）。template 里把「学号」
+  // 标成 required 只是模板下载时的提示，不是这里判断「文件能不能导」的硬门槛 ——
+  // 死认学号会让「只有姓名+学期+总分、没有学号列」的综测表被误判成不完整，
+  // 然后静默降级成「上传材料」，成绩页自然一个字都看不到。
+  const templateRequired = (sheet.template || [])
+    .filter(f => f && f.required)
+    .map(f => f.key)
+    .filter(key => !(sheet.student && key === 'studentNo'))
   const requiredFields = (sheet.collection === 'dorm'
     ? ['room']
     : [
         ...keyFields,
-        ...((sheet.template || []).filter(f => f && f.required).map(f => f.key))
+        ...templateRequired
       ]).filter(Boolean)
-  const complete = requiredFields.length ? requiredFields.every(field => fields.has(field)) : fields.size > 0
+  // 去重：studentName 可能同时出现在 key 与 template required 里。
+  const uniqRequired = [...new Set(requiredFields)]
+  const complete = uniqRequired.length ? uniqRequired.every(field => fields.has(field)) : fields.size > 0
   return { complete, fields }
 }
 
@@ -152,15 +199,357 @@ function sheetLabelOf(collection) {
 }
 
 function permissionFor(collection) {
-  const role = viewerRole()
-  if (role === 'student' || role === 'anonymous') {
-    return { ok: false, reason: '当前身份为只读，不能导入或批量写入文件' }
-  }
-  const moduleId = COLLECTION_TO_MODULE[collection] || collection
-  if (!canAccessDomain(moduleId) || !canWriteRecords({ collection })) {
-    return { ok: false, reason: `当前身份没有「${sheetLabelOf(collection)}」的写入权限` }
+  // 统一能力权限表（2026-12 AI 权限模型）：集合 → 模块 → 角色/职务。
+  // 与 accessControl 同源（ACCESS_MATRIX + COLLECTION_TO_MODULE + 角色/职务），
+  // 增补「AI 能否导入」维度：普通学生只读、班干部按职务、辅导员全开。
+  const gate = checkAiAccessForCollection(String(collection || ''), 'import')
+  if (!gate.ok) {
+    return { ok: false, reason: gate.reason || `当前身份没有「${sheetLabelOf(collection)}」的导入权限` }
   }
   return { ok: true }
+}
+
+/**
+ * 专业综测（majorZongce）先要确定「本次导入哪些班」：弹出辅导员管理的所有班级
+ * 做**多选**（专业综测可跨班，一份文件含多个班的学生）。选定后再按姓名匹配班级
+ * 过滤导入。返回一个「多选」确认问题；选项来自 store 里所有班级名。
+ * @param {any} store
+ * @param {string} fileName
+ * @param {number} totalRows
+ */
+function majorZongceClassQuestion(store, fileName, totalRows) {
+  const classes = [...new Set((store.students || []).map((/** @type {any} */ s) => String(s.class || '').trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'))
+  return {
+    kind: 'questions',
+    collection: 'majorZongce',
+    label: '专业综测成绩',
+    title: '导入专业综测成绩',
+    fileName,
+    summary: `已识别为「专业综测成绩」（可跨班）。请勾选本次要导入到哪些班级（文件中的学生按姓名匹配到对应班级，未勾选班级的学生不会被导入）。`,
+    stats: {
+      totalRows, validRows: 0, added: 0, updated: 0, skipped: 0,
+      failed: 0, duplicates: 0, unchanged: 0, warnings: 0, rooms: 0, students: 0
+    },
+    questions: [
+      {
+        key: 'classes',
+        label: '本次导入的班级（可多选）',
+        type: 'multiselect',
+        multiple: true,
+        options: classes.map((c) => ({ value: c, label: c })),
+        value: []
+      }
+    ],
+    skippedRows: [],
+    failures: [],
+    warnings: [],
+    changes: []
+  }
+}
+
+/**
+ * 专业综测：按学生姓名/学号反查班级，为每行注入 className，并只保留勾选范围内的学生。
+ *
+ * 规则（对应需求三）：
+ *   · 优先用学号查人，其次用姓名（同名唯一才认）；
+ *   · 姓名在名单里同名多个（跨班同名）→ 无法确定班级，这行丢弃并说明（不猜）；
+ *   · 未匹配到学生 / 匹配到的班级不在勾选范围 → 丢弃并说明；
+ *   · 匹配到且班级在范围内 → 注入 className 保留。
+ *
+ * @param {any} table {headers, rows, lines}
+ * @param {Set<string>} selected 勾选范围内的班级名
+ * @param {any[]} students 学生名单
+ * @returns {{headers:any[], rows:any[][], lines:number[]}}
+ */
+function injectMajorZongceClasses(table, selected, students) {
+  const headers = (table.headers || []).map(String)
+  const rows = table.rows || []
+  const lines = table.lines || rows.map((_, i) => i + 2)
+  // 找学号列 / 姓名列下标（宽容匹配常见叫法）
+  const noIdx = headers.findIndex((h) => /学号|studentNo/i.test(h))
+  const nameIdx = headers.findIndex((h) => /姓名|studentName|名字/i.test(h))
+  const classIdx = headers.findIndex((h) => /班级|class/i.test(h))
+  const hasClassColumn = classIdx >= 0
+
+  const byNo = new Map()
+  const byName = new Map()
+  const nameCount = new Map()
+  for (const s of students || []) {
+    const no = String(s.studentNo || '').trim()
+    const nm = String(s.name || '').trim()
+    if (no) byNo.set(no, s)
+    if (nm) { nameCount.set(nm, (nameCount.get(nm) || 0) + 1); byName.set(nm, s) }
+  }
+
+  const outHeaders = hasClassColumn ? [...headers] : [...headers, '班级']
+  const outRows = []
+  const outLines = []
+  ;(rows || []).forEach((row, i) => {
+    const cells = (row || []).map((/** @type {any} */ v) => String(v ?? '').trim())
+    const line = lines[i] ?? i + 2
+    if (hasClassColumn) {
+      const cls = cells[classIdx]
+      if (selected.has(cls)) { outRows.push(cells); outLines.push(line) }
+      return
+    }
+    // 无班级列：按学号 → 姓名反查
+    const no = noIdx >= 0 ? cells[noIdx] : ''
+    const nm = nameIdx >= 0 ? cells[nameIdx] : ''
+    const hit = no ? byNo.get(no) : null
+    if (!hit && nm && (nameCount.get(nm) || 0) === 1) {
+      const s = byName.get(nm)
+      const cls = String(s.class || '').trim()
+      if (cls && selected.has(cls)) { outRows.push([...cells, cls]); outLines.push(line) }
+      return
+    }
+    if (hit) {
+      const cls = String(hit.class || '').trim()
+      if (cls && selected.has(cls)) { outRows.push([...cells, cls]); outLines.push(line) }
+    }
+    // 未匹配 / 同名跨班 / 班级不在范围：丢弃（planRows 不感知，交给上层统计跳过）
+  })
+
+  return { headers: outHeaders, rows: outRows, lines: outLines }
+}
+
+/**
+ * 专业综测宽表的学年推断：
+ *   ① 从文件名/用户备注里找「20XX级」入学年份；② 兜底学生名单 grade 字段众数。
+ *   再结合列名里的年级词（大一/大二…）算出学年起始年。
+ * @param {string} fileName
+ * @param {string} userText
+ * @param {any[]} students
+ * @param {string[]} headers 表头（从中找年级词「大二」）
+ * @returns {string} 学年起始年（如 '2025'），推断不出返回 ''
+ */
+function majorZongceYearHint(fileName, userText, students, headers) {
+  const src = [String(fileName || ''), String(userText || ''), ...(headers || [])].join(' ')
+  // 年级词：从表头/文本里找「大一/大二/大三/大四」
+  const gradeWord = (src.match(/大[一二三四五]/) || [])[0] || ''
+  const enroll = src.match(/(20\d{2})\s*级/)
+  if (enroll) return majorZongceStartYear(enroll[0], gradeWord)
+  // 兜底：学生名单 grade 众数
+  const grades = (students || []).map((/** @type {any} */ s) => String(s.grade || '')).filter((g) => /^20\d{2}级$/.test(g))
+  if (grades.length) {
+    const count = new Map()
+    for (const g of grades) count.set(g, (count.get(g) || 0) + 1)
+    const top = [...count.entries()].sort((a, b) => b[1] - a[1])[0][0]
+    return majorZongceStartYear(top, gradeWord)
+  }
+  return ''
+}
+
+/**
+ * 专业综测宽表的三步确认导入（状态存 entry.mjz）：
+ *   step 'match' —— 逐条用学号+姓名匹配名单，列出未匹配/不唯一记录让用户确认；
+ *   step 'term'  —— 询问本次导入的是学期成绩还是学年成绩（决定拆哪几列）；
+ *   step 'final' —— 拆分 + 落 majorZongce。
+ * 全程不猜测：匹配不唯一、学年写不出、列不确定，都停下来问。
+ * @param {any} entry
+ * @param {any} store
+ * @param {any} table
+ * @returns {any|null} 不是宽表时返回 null
+ */
+function tryMajorZongceWide(entry, store, table) {
+  const wide = asMajorZongceWide(table)
+  if (!wide) return null
+
+  // 匹配状态：逐条用学号+姓名匹配名单，归类 matched / unmatched / ambiguous
+  if (!entry.mjz) entry.mjz = { step: 'match', matchPassed: false, range: '', startYear: '' }
+  const mjz = entry.mjz
+
+  // Step match：列已由 asMajorZongceWide 识别（idCols 含学号/姓名），这里逐条匹配名单
+  if (mjz.step === 'match' && !mjz.matchPassed) {
+    const { matched, unmatched, ambiguous } = matchMajorZongceRows(wide, store.students || [])
+    const total = matched.length + unmatched.length + ambiguous.length
+    // 有未匹配或不唯一 → 列出来让用户确认
+    if (unmatched.length || ambiguous.length) {
+      // 记下这些行号：用户确认「继续导入」后它们必须真被跳过（不能错误导入）。
+      mjz.pendingSkipLines = [...unmatched, ...ambiguous].map((r) => r.line)
+      return {
+        kind: 'questions',
+        collection: 'majorZongce',
+        label: '专业综测成绩',
+        title: '确认学生匹配',
+        fileName: entry.fileName,
+        summary: `已识别出学号/姓名并按名单逐条匹配：唯一匹配 ${matched.length} 条，未匹配 ${unmatched.length} 条，同名不唯一 ${ambiguous.length} 条。\n请确认是否仍继续导入（未匹配/不唯一的记录会被跳过并汇总报告）。`,
+        stats: emptyImportStats(total),
+        questions: [
+          {
+            key: 'mjz:matchConfirm',
+            label: '未匹配/不唯一的记录如何处理？',
+            type: 'select',
+            options: [
+              { value: 'continue', label: `继续导入（跳过未匹配/不唯一 ${unmatched.length + ambiguous.length} 条）` },
+              { value: 'abort', label: '先不导入，我去核对名单' }
+            ],
+            value: ''
+          }
+        ],
+        skippedRows: [
+          ...unmatched.map((r) => ({ line: r.line, reason: `学号 ${r.studentNo || '—'} / 姓名 ${r.studentName || '—'} 在名单里没找到，或班级不在名单里` })),
+          ...ambiguous.map((r) => ({ line: r.line, reason: `姓名「${r.studentName}」在名单里有多个同名，请用学号区分` }))
+        ],
+        failures: [],
+        warnings: [],
+        changes: []
+      }
+    }
+    mjz.matchPassed = true
+    mjz.step = 'term'
+  }
+
+  // 只允许上传「学期成绩」：不再问「学期/学年/全部」，两个学期分开导入后，
+  // 学年的综合成绩由下面按两个学期自动算出（学年 = 两学期平均），不把文件里的
+  // 「平均值/全年综合」列再当学年成绩导入一遍（否则会与自动算出的对不上）。
+  if (mjz.step === 'term' && !mjz.range) {
+    mjz.range = 'semester'
+    mjz.step = 'final'
+  }
+
+  // Step final：确定学年 + 拆分 + 落库
+  if (!mjz.startYear) {
+    mjz.startYear = majorZongceYearHint(entry.fileName, entry.userText, store.students || [], table.headers || [])
+  }
+  if (!mjz.startYear) {
+    return {
+      kind: 'questions',
+      collection: 'majorZongce',
+      label: '专业综测成绩',
+      title: '确认学年',
+      fileName: entry.fileName,
+      summary: '没能从文件名/名单里推断出具体学年。请选择本次综测所属的学年。',
+      stats: emptyImportStats((table.rows || []).length),
+      questions: [
+        {
+          key: 'mjz:startYear',
+          label: '本次综测的学年',
+          type: 'select',
+          options: termOptions({ back: 3, ahead: 1 }).filter((t) => /第一学期$/.test(t)).map((t) => ({
+            value: String(t.match(/^20\d{2}/)?.[0] || ''),
+            label: t.replace(/第一学期$/, '') + '学年'
+          })),
+          value: ''
+        }
+      ],
+      skippedRows: [],
+      failures: [],
+      warnings: [],
+      changes: []
+    }
+  }
+
+  // 按 range 过滤要拆的列（现在恒为 semester：只上传学期成绩）
+  const rangeWide = filterMajorZongceRange(wide, mjz.range)
+  const parsedAll = parseMajorZongceWide(rangeWide, { startYear: mjz.startYear })
+  // 学年综合成绩 = 两个学期自动平均：把算出的学年记录并进学期记录一起落库，
+  // 不再把文件里的「平均值/全年综合」列当学年成绩导入（否则会与这里自动算出的对不上）。
+  const yearRows = computeMajorZongceYear(parsedAll.rows, mjz.startYear)
+  parsedAll.rows = [...parsedAll.rows, ...yearRows]
+  parsedAll.lines = [...parsedAll.lines, ...yearRows.map(() => -1)]
+  // 用户确认「继续导入」后，未匹配/不唯一的行必须真正跳过（不错误导入）。
+  const skipLines = new Set(Array.isArray(mjz.skipLines) ? mjz.skipLines : [])
+  const skipHits = []
+  const keepRows = []
+  const keepLines = []
+  parsedAll.rows.forEach((row, i) => {
+    const line = parsedAll.lines[i]
+    if (skipLines.has(line)) { skipHits.push(line); return }
+    keepRows.push(row)
+    keepLines.push(line)
+  })
+  const parsed = { rows: keepRows, lines: keepLines, errors: parsedAll.errors }
+  // 同一行可能拆出多条（多个学期列），去重后才是「跳过的行数」
+  const skipRowCount = [...new Set(skipHits)].length
+  if (!parsed.rows.length) {
+    return {
+      kind: 'invalid',
+      collection: 'majorZongce',
+      label: '专业综测成绩',
+      title: '导入专业综测成绩',
+      fileName: entry.fileName,
+      summary: '按所选范围拆分后没有可导入的数据行。请检查所选成绩列是否有值。',
+      stats: emptyImportStats((table.rows || []).length),
+      questions: [],
+      skippedRows: parsed.errors,
+      failures: parsed.errors,
+      warnings: [],
+      changes: []
+    }
+  }
+
+  // 表头用**中文列名**（能被别名字典认出来）：用英文字段名会匹配不上别名，
+  // 导致 buildImportPlan 又弹一轮「这列对应哪个字段」。
+  const headers = ['班级', '学号', '姓名', '学期', '总分']
+  const longTable = {
+    headers,
+    rows: parsed.rows.map((/** @type {any} */ r) => [r.className ?? '', r.studentNo ?? '', r.studentName ?? '', r.term ?? '', r.total ?? '']),
+    lines: parsed.lines
+  }
+  const draft = buildImportPlan({
+    table: longTable,
+    fileName: entry.fileName,
+    userText: entry.userText,
+    collection: 'majorZongce',
+    overrides: entry.overrides,
+    students: store.students || [],
+    existingRecords: (store.majorZongce && Array.isArray(store.majorZongce)) ? store.majorZongce : [],
+    settings: store.settings || {},
+    storeContext: store,
+    content: entry.content,
+    allowMaterial: false
+  })
+  if (skipRowCount > 0) {
+    const note = `已按你的确认跳过 ${skipRowCount} 行未匹配/不唯一的记录（学号或姓名在名单里对不上/同名不唯一），不会写入。`
+    draft.summary = `${draft.summary || ''} ${note}`.trim()
+  }
+  return draft
+}
+
+/** 逐条用学号+姓名匹配名单，返回 matched / unmatched / ambiguous。 */
+function matchMajorZongceRows(wide, students) {
+  const byNo = new Map()
+  const byName = new Map()
+  const nameCount = new Map()
+  for (const s of students || []) {
+    const no = String(s.studentNo || '').trim()
+    const nm = String(s.name || '').trim()
+    if (no) byNo.set(no, s)
+    if (nm) { nameCount.set(nm, (nameCount.get(nm) || 0) + 1); byName.set(nm, s) }
+  }
+  const matched = []
+  const unmatched = []
+  const ambiguous = []
+  ;(wide.rows || []).forEach((cells, i) => {
+    const line = wide.lines?.[i] ?? i + 2
+    const vals = (cells || []).map((/** @type {any} */ v) => String(v ?? '').trim())
+    // 收集这一行的学号与姓名
+    let rowNo = ''
+    let rowName = ''
+    wide.idCols.forEach((idx) => {
+      const v = vals[idx]
+      if (!v) return
+      if (byNo.has(v)) rowNo = rowNo || v
+      else if (nameCount.has(v)) rowName = rowName || v
+    })
+    if (rowNo && byNo.has(rowNo)) { matched.push({ line, studentNo: rowNo, studentName: byNo.get(rowNo).name }); return }
+    if (rowName && (nameCount.get(rowName) || 0) === 1) { matched.push({ line, studentNo: rowNo, studentName: rowName }); return }
+    if (rowName && (nameCount.get(rowName) || 0) > 1) { ambiguous.push({ line, studentNo: rowNo, studentName: rowName }); return }
+    unmatched.push({ line, studentNo: rowNo, studentName: rowName })
+  })
+  return { matched, unmatched, ambiguous }
+}
+
+/** 按 range（semester/year/all）过滤要拆的 semesterCols/avgCols。 */
+function filterMajorZongceRange(wide, range) {
+  if (range === 'year') return { ...wide, semesterCols: [], avgCols: wide.avgCols }
+  if (range === 'semester') return { ...wide, semesterCols: wide.semesterCols, avgCols: [] }
+  return wide // all / 未选：全部
+}
+
+function emptyImportStats(totalRows) {
+  return { totalRows, validRows: 0, added: 0, updated: 0, skipped: 0, failed: 0, duplicates: 0, unchanged: 0, warnings: 0, rooms: 0, students: 0 }
 }
 
 function deniedDraft({ collection, fileName, totalRows, reason }) {
@@ -198,29 +587,53 @@ function computeEntryDraft(entry) {
       userText: entry.userText,
       settings
     })
-    // 有明确业务模板且每个必填字段都能在文件里点名时才走字段映射；
-    // 只是文件名/表头"有点像"某个栏目时，按上传文件原样保存，不补字段、不替换表头。
+    // 专业/班级表格，列信号分不出是综测还是学业 → 先问清楚再继续，绝不静默猜测。
+    if (detected.needsScoreType) {
+      const draft = scoreTypeQuestionDraft(entry.fileName, totalRows, detected.candidates)
+      entry.scoreTypeMap = draft.scoreTypeMap || {}
+      return draft
+    }
+    // A1：能唯一确定业务模块、且表头至少认出了它的一些字段时才定位到该栏目；
+    // 缺的必填列交回 buildImportPlan 生成「X 对应哪一列」的问题让人补。
+    // 否则（识别不出 / 多个候选 / 字段一个都对不上）**不再静默存成「上传材料」**：
+    // 列出候选业务模块让用户单选，表格必须进入一个业务模块。
     if (detected.collection && !detected.ambiguous) {
       const candidateSheet = getSheet(detected.collection)
       const mapped = candidateSheet ? mapRowsToFieldKeys(candidateSheet, table, settings) : null
-      if (mapped && mapped.complete) {
+      if (mapped && (mapped.complete || mapped.fields.size > 0)) {
         collection = detected.collection
         entry.collection = collection
       } else {
-        entry.collection = 'materials'
-        return materialDraftForEntry(entry, store)
+        return targetSelectionDraft(entry.fileName, totalRows, detected.candidates)
       }
     } else {
-      entry.collection = 'materials'
-      return materialDraftForEntry(entry, store)
+      return targetSelectionDraft(entry.fileName, totalRows, detected.candidates)
     }
   }
 
-  const permission = collection === 'materials'
-    ? { ok: true }
-    : permissionFor(collection)
+  // materials（材料原样上传）同样按「角色/职务」受控：仅辅导员与有材料/活动/宣传/体育
+  // 职责的班干部可导入；普通学生一律拒绝。
+  const permission = permissionFor(collection)
   if (!permission.ok) {
     return deniedDraft({ collection, fileName: entry.fileName, totalRows, reason: permission.reason })
+  }
+
+  // 专业综测（majorZongce）宽表：一行多学期的横排表自带「班级」列，直接拆分落库，
+  // 不必走班级多选；只有长表（一行一学期）才需要先确定导入范围。
+  if (collection === 'majorZongce') {
+    const wideAttempt = tryMajorZongceWide(entry, store, table)
+    if (wideAttempt) {
+      if (wideAttempt.kind === 'ready' && !isElectron()) {
+        wideAttempt.summary += ' 当前为浏览器预览模式，无法创建导入前恢复点；正式使用请用桌面版。'
+        wideAttempt.browserNoRecovery = true
+      }
+      return wideAttempt
+    }
+  }
+
+  // 专业综测（majorZongce）长表：先确定「导入哪些班」（可跨班多选），选定后按姓名匹配班级过滤。
+  if (collection === 'majorZongce' && !Array.isArray(entry.classes)) {
+    return majorZongceClassQuestion(store, entry.fileName, totalRows)
   }
 
   const scope = resolveClassScope(store)
@@ -228,8 +641,16 @@ function computeEntryDraft(entry) {
   const students = (scoped && scoped.students) || store.students || []
   const existingRecords = (store[collection] && Array.isArray(store[collection])) ? store[collection] : []
 
+  // 专业综测选定班级后：按学生姓名反查其所学班级，为每行注入 className，并只保留
+  // 落在勾选范围内的学生（未勾选班级 / 姓名匹配不到 / 同名跨班的行进 skippedRows 说明）。
+  let importTable = table
+  if (collection === 'majorZongce' && Array.isArray(entry.classes)) {
+    const selected = new Set(entry.classes.map((/** @type {any} */ c) => String(c)))
+    importTable = injectMajorZongceClasses(table, selected, students)
+  }
+
   const draft = buildImportPlan({
-    table,
+    table: importTable,
     fileName: entry.fileName,
     userText: entry.userText,
     collection,
@@ -281,13 +702,65 @@ export function refineImportProposal(id, answers = []) {
   if (!entry || entry.status !== 'pending') return null
   for (const answer of answers || []) {
     const key = String(answer && answer.key || '')
+    // 专业综测的班级多选：value 是数组（multiselect），单独接收，不套 String。
+    if (key === 'classes') {
+      const list = Array.isArray(answer.value) ? answer.value : (answer.value ? [answer.value] : [])
+      entry.classes = list.map((/** @type {any} */ c) => String(c)).filter(Boolean)
+      continue
+    }
     const value = answer && answer.value != null ? String(answer.value) : ''
+    // 专业综测三步确认的答案：必须在这里接住，否则用户点了也推进不了状态
+    // （卡片按钮看起来「没反应」的根因）。
+    if (key === 'mjz:matchConfirm') {
+      if (value === 'abort') {
+        entry.status = 'cancelled'
+        queue.delete(entry.id)
+        return null
+      }
+      if (!entry.mjz) entry.mjz = { step: 'match', matchPassed: false, range: '', startYear: '' }
+      entry.mjz.matchPassed = true
+      entry.mjz.step = 'term'
+      // 确认继续：把未匹配/不唯一的行号固化为「本次跳过」，落库时真正过滤掉。
+      entry.mjz.skipLines = Array.isArray(entry.mjz.pendingSkipLines) ? entry.mjz.pendingSkipLines : []
+      continue
+    }
+    if (key === 'mjz:range') {
+      if (!entry.mjz) entry.mjz = { step: 'match', matchPassed: false, range: '', startYear: '' }
+      entry.mjz.range = value === 'year' || value === 'semester' || value === 'all' ? value : ''
+      continue
+    }
+    if (key === 'mjz:startYear') {
+      if (!entry.mjz) entry.mjz = { step: 'match', matchPassed: false, range: '', startYear: '' }
+      entry.mjz.startYear = String(value || '').match(/20\d{2}/)?.[0] || ''
+      continue
+    }
+    // 专业综测的「学期/学年」：用户选了「2025-2026学年第一学期」这类，解析出学年起始年
+    // 存 entry.startYear，再用它把宽表的三列拼成完整 term。
+    if (key === 'term') {
+      const y = value.match(/20\d{2}/)
+      entry.startYear = y ? y[0] : ''
+      continue
+    }
+    if (key === 'scoreType') {
+      // 二选一：综测成绩 / 学业成绩。把答案映射回落库集合
+      // （综测 → majorZongce/zongce，学业 → majorScores/scores），映射在出题时存到 entry。
+      const map = entry.scoreTypeMap || {}
+      const target = map[value] || (value === 'zongce' ? 'majorZongce' : 'majorScores')
+      entry.collection = target
+      continue
+    }
     if (key === 'collection') {
       entry.collection = value
       continue
     }
     if (key === 'defaultBuilding') {
       entry.overrides.defaultBuilding = value.trim()
+      continue
+    }
+    if (key.startsWith('scope:')) {
+      const field = key.slice('scope:'.length)
+      entry.overrides.scopeValues = entry.overrides.scopeValues || {}
+      entry.overrides.scopeValues[field] = value.trim()
       continue
     }
     if (key.startsWith('column:')) {

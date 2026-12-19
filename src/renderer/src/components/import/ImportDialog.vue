@@ -166,12 +166,15 @@
         <p class="imp-hint">
           导入成功后会记住这次对上的表头，下次同一份表（或同一种叫法）自动认。
         </p>
-        <p v-if="unmatched.length" class="imp-warn">
-          还没认出来的列 —— 它们不会被导入：
-          <span v-for="(c, i) in unmatchedColumns" :key="c.idx">
-            {{ describeSuggestion(c) }}<span v-if="i < unmatchedColumns.length - 1">、</span>
-          </span>
-        </p>
+        <div v-if="unmatched.length" class="imp-newfield-banner imp-newfield-banner--unmatched">
+          <div>
+            <strong>有 {{ unmatched.length }} 列的表头没认出来</strong>
+            <span>{{ unmatchedColumns.map(c => describeSuggestion(c)).join('、') }}</span>
+          </div>
+          <el-button size="small" type="primary" plain @click="openUnknownConfirm">
+            逐列确认
+          </el-button>
+        </div>
       </div>
 
       <!-- ③ 预演：会发生什么，原样报给用户 -->
@@ -225,6 +228,9 @@
         </p>
         <p v-if="unmatched.length" class="imp-hint">
           有 {{ unmatched.length }} 列没有导入：{{ unmatched.join('、') }}。可回到「对列」那一步把它们指认到对应字段。
+        </p>
+        <p v-if="unknownConfirm.applied.length" class="imp-hint">
+          按你的选择忽略了这些列（留痕，本次导入不写入它们）：{{ unknownConfirm.applied.join('、') }}。
         </p>
         <p v-if="logId" class="imp-lead">
           选错文件、表头串了列？可以整体撤销 —— 新增的会被删掉，覆盖过的会还原成导入前的样子。
@@ -299,6 +305,51 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- 未识别列确认：逐列指定含义 / 对应字段 / 忽略，覆盖所有表（不只是学生自定义字段）。
+         忽略的列在结果页留痕，绝不无声丢弃整列。 -->
+    <el-dialog
+      v-model="unknownConfirm.open"
+      title="确认未识别的列"
+      width="680px"
+      append-to-body
+      :close-on-click-modal="false"
+    >
+      <div class="imp-unmatched">
+        <p class="imp-lead">
+          这些列的表头没能自动对上已有字段。请逐列指定它对应哪个字段，或勾选「忽略」跳过；
+          未确认前不会把这一列的内容写入任何正式字段。
+        </p>
+        <div class="imp-unmatched__list">
+          <div v-for="row in unknownConfirm.rows" :key="row.idx" class="imp-unmatched__row">
+            <div class="imp-unmatched__src">
+              <strong>{{ row.header }}</strong>
+              <span>例如：{{ row.sample || '（空）' }}</span>
+              <em>推断类型：{{ row.inferredType }}</em>
+            </div>
+            <el-select
+              v-model="row.field"
+              :disabled="row.ignored"
+              filterable
+              clearable
+              size="small"
+              placeholder="对应字段"
+              class="imp-unmatched__sel"
+            >
+              <el-option v-for="f in fieldOptions" :key="f.key" :label="f.label" :value="f.key" />
+            </el-select>
+            <el-checkbox v-model="row.ignored" @change="v => { if (v) row.field = '' }">忽略</el-checkbox>
+          </div>
+        </div>
+        <p v-if="unknownConfirmRemaining" class="imp-warn">
+          还有 {{ unknownConfirmRemaining }} 列既没指定字段也没勾选忽略，确认后这些列仍不会被导入。
+        </p>
+      </div>
+      <template #footer>
+        <el-button @click="unknownConfirm.open = false">取消</el-button>
+        <el-button type="primary" @click="applyUnknownConfirm">应用并继续</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -336,6 +387,7 @@ import { withBusy } from '../../utils/busyFeedback'
 import { confirmDanger } from '../../utils/confirmDanger'
 import ImportPreviewPane from './ImportPreviewPane.vue'
 import { clearAliases, matchImportHeaderDetailed, rememberAlias, userAliasesOf } from '../../utils/importAliases'
+import { inferCellType } from '../../utils/importMapping'
 import { customFieldsOf, stageCustomFields } from '../../utils/studentCustomFields'
 import { mergeRows, planRows } from '../../utils/importRows'
 import { analyzeStudentImportConflicts, resolveConflictRows } from '../../utils/studentImport'
@@ -346,6 +398,8 @@ import { createImportRecoveryPoint } from '../../utils/importRecovery'
 import { uid } from '../../utils/dates'
 import { downloadSheetRoster, downloadSheetTemplate } from '../../utils/sheetDownload'
 import { asScheduleGrid, parseScheduleGrid } from '../../utils/scheduleGrid'
+import { asScoreWide, parseScoreWide, examMetaFromFileName } from '../../utils/scoreWide'
+import { matchTerm } from '../../utils/term'
 import {
   applyScope, countInScope, scopeLabel, scopeMatcher, scopeMissing, scopeOptions, scopeSummary
 } from '../../utils/importScope'
@@ -369,6 +423,18 @@ const newFields = reactive({
   stagedSettings: null,
   createdKeys: [],
   error: ''
+})
+/**
+ * 「未识别列确认」：导入前把**没被自动认出来**的列一次摆出来，逐列让用户
+ * 指定「对应到哪个字段」或「忽略」。忽略的列会留痕（结果页明说被忽略、
+ * 操作日志记下这次导入跳过了哪些列），绝不静默丢弃。
+ * 与 newFields 那条分开：newFields 只服务学生自定义字段审批，这里覆盖**所有表**
+ * 认不出的列 —— 复用同一套 fieldOptions，不另写第二份字段字典。
+ */
+const unknownConfirm = reactive({
+  open: false,
+  rows: [],   // [{ idx, header, sample, inferredType, field, ignored }]
+  applied: [] // 本次确认后按「忽略」处理的表头（留痕用）
 })
 const fieldOptions = computed(() => {
   const base = sheet.value ? sheetFieldOptions(sheet.value) : []
@@ -434,6 +500,7 @@ function onDragLeave() {
 const table = ref({ headers: [], rows: [], lines: [] })
 const objects = ref(null)          // JSON 那条路：本身就是记录数组，没有表头可对
 const grid = ref(null)             // 网格那条路：7 列 × 10 节的整块课表（课表模板的形状）
+const wide = ref(null)             // 宽表那条路：成绩汇总表（一行一学生、多门课各占一列）
 // [{ idx, header, field, sample, mappedBy, autoField, suggestedField, suggestedLabel }]
 const columns = reactive([])
 const result = ref({ added: 0, updated: 0, skipped: 0, skippedRows: [] })
@@ -479,6 +546,7 @@ function fillScopeDefaults() {
 const rawCount = computed(() => {
   if (objects.value) return objects.value.length
   if (grid.value) return (grid.value.rows || []).length
+  if (wide.value) return (wide.value.rows || []).length
   return table.value.rows.length
 })
 const unmatchedColumns = computed(() =>
@@ -567,6 +635,42 @@ function describeSuggestion(col) {
   return s ? `${col.header}（大概是「${s.label}」？）` : col.header
 }
 
+/** 打开「未识别列确认」：把当前还没对上字段的列快照进弹窗，逐列处理。 */
+function openUnknownConfirm() {
+  unknownConfirm.rows = unmatchedColumns.value.map(c => ({
+    idx: Number(c.idx),
+    header: String(c.header || '').trim(),
+    sample: String(c.sample || ''),
+    inferredType: inferCellType(c.sample),
+    field: '',
+    ignored: !c.suggestedField
+  }))
+  unknownConfirm.open = true
+}
+
+/** 应用用户对未识别列的逐列决定：指定字段的写回 columns，忽略的留痕。 */
+function applyUnknownConfirm() {
+  const byIdx = new Map(columns.map(c => [Number(c.idx), c]))
+  for (const row of unknownConfirm.rows) {
+    const col = byIdx.get(Number(row.idx))
+    if (!col) continue
+    if (row.ignored) {
+      col.field = ''
+      col.mappedBy = ''
+      if (!unknownConfirm.applied.includes(row.header)) unknownConfirm.applied.push(row.header)
+    } else if (row.field) {
+      col.field = row.field
+      col.mappedBy = col.suggestedField && col.suggestedField === row.field ? 'suggested-accepted' : 'manual'
+    }
+  }
+  unknownConfirm.open = false
+}
+
+/** 本次确认后还剩多少列没对上（空 = 可以放心预演）。 */
+const unknownConfirmRemaining = computed(() =>
+  unknownConfirm.rows.filter(r => !r.ignored && !r.field).length
+)
+
 /** 用户手动改了下拉：记录来源，下一次渲染就能显示“手动指定/已确认建议”。 */
 function onColumnFieldChange(col) {
   if (!col) return
@@ -593,14 +697,16 @@ function applySuggestion(col) {
 }
 
 /**
- * 一份文件切出来的行：三条路各切各的，出口是同一个形状 `{ rows, lines, errors }`。
+ * 一份文件切出来的行：四条路各切各的，出口是同一个形状 `{ rows, lines, errors }`。
  *   · JSON —— 本身就是记录数组（导出留底那种）
  *   · 网格 —— 课表模板的形状（utils/scheduleGrid.js），顺带把它报的错带出来
+ *   · 宽表 —— 成绩汇总表（utils/scoreWide.js），一行转成多行"谁 + 科 + 分"
  *   · 长表 —— 按列映射切（对列那一步改一列，这里跟着变）
  */
 const parsed = computed(() => {
   if (objects.value) return { rows: objects.value, lines: [], errors: [] }
   if (grid.value) return parseScheduleGrid(grid.value, scopeValues)
+  if (wide.value) return parseScoreWide(wide.value, { examName: wide.value.examName, term: wide.value.term })
   return { ...mapRows(columns.map(c => c.field), table.value), errors: [] }
 })
 
@@ -730,6 +836,7 @@ function reset() {
   table.value = { headers: [], rows: [], lines: [] }
   objects.value = null
   grid.value = null
+  wide.value = null
   columns.splice(0, columns.length)
   result.value = { added: 0, updated: 0, skipped: 0, skippedRows: [] }
   logId.value = ''
@@ -739,6 +846,9 @@ function reset() {
   newFields.rows = []
   newFields.stagedSettings = null
   newFields.createdKeys = []
+  unknownConfirm.open = false
+  unknownConfirm.rows = []
+  unknownConfirm.applied = []
   for (const k of Object.keys(scopeValues)) delete scopeValues[k]
   fillScopeDefaults()
   if (fileInput.value) fileInput.value.value = ''
@@ -759,7 +869,7 @@ function close() {
 }
 
 function back() {
-  if (step.value === 'preview') step.value = (objects.value || grid.value) ? 'pick' : 'map'
+  if (step.value === 'preview') step.value = (objects.value || grid.value || wide.value) ? 'pick' : 'map'
   else if (step.value === 'map') step.value = 'pick'
   // 回到"选文件"再往前退一步，就是选范围那一步（只有声明了范围的表有）
   else if (step.value === 'pick' && scopeFields.value.length) step.value = 'scope'
@@ -870,22 +980,39 @@ async function processFile(file) {
 
   // 网格只对声明了网格模板的表认（课表），认不出就照旧走列映射 —— 课表也有长表那种导法
   const shape = (t.objects || !sheet.value?.gridTemplate) ? null : asScheduleGrid(t)
+  // 宽表只对声明了 wideShape 的表认（成绩），同样认不出就回落长表列映射
+  const wideTable = (t.objects || shape || !sheet.value?.wideShape) ? null : asScoreWide(t)
 
   if (t.objects) {
     // JSON 是"已经是记录数组"（导出留底那种），没有表头可对，直接进预演
     objects.value = t.objects
     grid.value = null
+    wide.value = null
     table.value = { headers: [], rows: [], lines: [] }
     columns.splice(0, columns.length)
   } else if (shape) {
     // 网格：7 列 × 10 节，没有列可对，直接进预演
     objects.value = null
     grid.value = shape
+    wide.value = null
     table.value = { headers: [], rows: [], lines: [] }
     columns.splice(0, columns.length)
+  } else if (wideTable) {
+    // 宽表成绩：先把文件名里的考试名称 / 学期认出来，缺的让用户补，再直接进预演
+    objects.value = null
+    grid.value = null
+    table.value = { headers: [], rows: [], lines: [] }
+    columns.splice(0, columns.length)
+    const completed = await completeWideMeta(fileName.value)
+    if (!completed) {
+      reset()
+      return
+    }
+    wide.value = { ...wideTable, ...completed }
   } else {
     objects.value = null
     grid.value = null
+    wide.value = null
     table.value = t
     columns.splice(0, columns.length)
     const used = new Set()
@@ -919,12 +1046,50 @@ async function processFile(file) {
     reset()
     return
   }
-  if (objects.value || grid.value) goPreview()
+  if (objects.value || grid.value || wide.value) goPreview()
   else if (!columns.some(c => c.field)) {
     // 一列都没认出来：把"对列"这步交给用户自己选，而不是直接把他挡在门外
     step.value = 'map'
     ElMessage.warning('这份文件的表头一个也没认出来，请在下面手动指认每一列')
   } else step.value = 'map'
+}
+
+/**
+ * 宽表成绩的考试名称 / 学期：先按文件名自动认，认不出考试名称才让用户补。
+ *
+ * 成绩记录的身份是「谁 + 科目 + **考试名称**」，考试名称必填；学期可从考试名称
+ * 或文件名里再抠（`matchTerm`），所以只对**考试名称**这一个缺项弹窗，不重复问
+ * 已经认得出的信息。
+ *
+ * @param {string} fileName
+ * @returns {Promise<{examName: string, term: string}|null>} 用户取消返回 null
+ */
+async function completeWideMeta (fileName) {
+  const meta = examMetaFromFileName(fileName)
+  let examName = meta.examName
+  let term = meta.term
+
+  if (!examName) {
+    // 文件名里认不出考试名称（比如就叫「成绩表.xlsx」）：让导入的人补一句。
+    try {
+      const r = await ElMessageBox.prompt(
+        '这份成绩表的文件名里认不出考试名称。请填写这次考试的名称（例如「2025-2026学年第二学期期末考试」），它用于区分同一科目的不同次考试。',
+        '补充考试名称',
+        { confirmButtonText: '继续导入', cancelButtonText: '取消', inputValue: '' }
+      )
+      examName = String((r && r.value) || '').trim()
+    } catch (_) {
+      return null
+    }
+    if (!examName) {
+      ElMessage.error('必须填写考试名称才能导入（成绩要区分期中 / 期末等不同次考试）')
+      return null
+    }
+    // 学期优先从用户补填的考试名称里再抠一次（「…期末考试」常带着学期）
+    term = term || matchTerm(examName)
+  }
+
+  return { examName, term }
 }
 
 /**
@@ -1467,6 +1632,33 @@ async function undo() {
   border-radius: var(--r-sm);
   background: var(--bg-sunken);
 }
+
+/* 未识别列确认弹窗：逐列「表头 + 样例 + 推断类型 → 字段 / 忽略」 */
+.imp-newfield-banner--unmatched { border-color: var(--warn-line); background: var(--warn-soft); }
+.imp-newfield-banner--unmatched strong { color: var(--warn-ink); }
+.imp-unmatched { display: flex; flex-direction: column; gap: var(--sp-3); }
+.imp-unmatched__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  max-height: 320px;
+  overflow-y: auto;
+}
+.imp-unmatched__row {
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) 190px 66px;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg-sunken);
+}
+.imp-unmatched__src { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.imp-unmatched__src strong { font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.imp-unmatched__src span { font-size: var(--fs-2xs); color: var(--text-mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.imp-unmatched__src em { font-style: normal; font-size: var(--fs-2xs); color: var(--text-3); }
+.imp-unmatched__sel { width: 100%; }
 .imp-newfield__src { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .imp-newfield__src strong { font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .imp-newfield__src span { font-size: var(--fs-2xs); color: var(--text-mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

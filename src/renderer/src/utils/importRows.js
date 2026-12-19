@@ -142,6 +142,18 @@ function prepareRow(raw, sheet, students, settings) {
   // 而死认学号会把整份表判成"全都查无此人"）。同名不止一个时绝不猜，宁可跳过。
   if (!hit && sameName.length === 1) hit = sameName[0]
   if (!hit) {
+    // 综测这类表允许「名单里暂时没有这个人、但行里带了班级」时落库：
+    // 班级来自上传的表格本身，不该因为少建了该班的名单/学业成绩就把整行丢弃
+    // （否则「只上传了二班综测」时二班的综测成绩一条都写不进去、成绩页也看不到）。
+    // 只放开有明确班级的行；既没学号/姓名又没班级的，仍然拒收。
+    if (sheet?.allowOrphanWhenClassed) {
+      const cls = text(record.className || record.class)
+      if (nm && cls) {
+        record.studentName = nm
+        delete record.studentNo
+        return { record }
+      }
+    }
     if (no) return { error: `学号 ${no} 不在学生名单里` }
     if (sameName.length > 1) return { error: `学生名单里有 ${sameName.length} 个「${nm}」，请改用学号` }
     return { error: `学生名单里找不到「${nm}」` }

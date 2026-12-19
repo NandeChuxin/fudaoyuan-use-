@@ -206,6 +206,25 @@ export const ZONGCE_DIMENSIONS = [
   { key: 'innovation', label: '创新实践', max: 10 }
 ]
 
+/**
+ * 综测官方口径字段（石家庄铁道大学《综合素质测评办法》学工函〔2024〕3号）。
+ *
+ * 系统旧有 ZONGCE_DIMENSIONS（德育20/智育35/体育15/美育10/劳动10/创新10）是一套
+ * 「六项相加恰 100」的旧模型，与学校实际三大类加权口径（基本素质20% + 学业学术
+ * M% + 实践能力 N%，M+N=80）不一致 —— 真实成绩单里「加权平均成绩」是百分制（可超
+ * 100），若误套六维的 35 上限会整批被拦下。这里新增官方三大类字段，作为真实成绩单
+ * 的正确落点：这些字段是原始记录（三大类得分 + 中间明细），只做数字类型约束，
+ * 不设六维式的上限（上限由办法的归一化/封顶逻辑计算，见 utils/zongce/）。
+ */
+export const ZONGCE_CATEGORY_FIELDS = [
+  { key: 'basicScore', label: '基本素质得分', max: 100 },
+  { key: 'academicScore', label: '学业学术得分', max: 100 },
+  { key: 'practiceScore', label: '实践能力得分', max: 100 },
+  { key: 'weightedAvg', label: '加权平均成绩', max: null },
+  { key: 'academicResearch', label: '学术科研得分', max: 100 },
+  { key: 'practiceRaw', label: '实践能力班级打分', max: 30 }
+]
+
 // ── 班级评议参与学生 ───────────────────────────────────────
 /** 参与状态（§8.2：参加/请假/未参加） */
 export const REVIEW_PARTICIPANT_STATUS = ['参加', '请假', '未参加']

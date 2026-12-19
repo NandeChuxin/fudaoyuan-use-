@@ -42,16 +42,22 @@ import { SYNONYMS, DATA_SHEETS, buildTemplate, buildExport } from './dataSheets'
 import { customFieldsOf } from './studentCustomFields'
 import { xlsxBufferToTable } from './xlsxTable'
 import { parseExcelTableInWorker } from './xlsxWorker'
+import { detectHeaderRow, fillHeaderGaps, isBlankCell } from './headerDetect'
 
 /**
- * ASCII 同义词参与"包含匹配"的最小长度。
+ * 同义词参与"包含匹配"的最小长度（字符数，ASCII 与中文同一把尺）。
  *
- * 'no'、'id' 这类两字母同义词一旦允许包含匹配，'notes'（备注）和 'idontknow'
- * 都会被判成 studentNo —— 因为 studentNo 是 SYNONYMS 的第一个键，
- * 而 'notes'.includes('no') 恰好为真。它们仍然参与"完全相等"，
- * 所以表头正好写 'no' / 'id' 时照旧认。
+ * 太短的同义词一旦允许包含匹配，就会把**另一个更长的词**误判成自己：
+ *   · ASCII：'no'、'id' 会让 'notes'（备注）和 'idontknow' 被判成 studentNo。
+ *   · 中文：'班级' 会让「班级排名」被判成 className、'课程' 会让「课程性质」
+ *     被判成 subject、'成绩' 会让「补考成绩 / 重修成绩 / 实验成绩」被判成 score。
+ *     这些复合词在语义上是**另一回事**，静默认得越多、写错的数据越难查
+ *     （成绩表有「成绩」和「补考成绩」两列时，后一列会覆盖前一列，全程无提示）。
+ *
+ * 它们仍然参与"完全相等"，所以表头正好写 'no' / '班级' / '课程' 时照旧认。
+ * 想要识别更长的叫法（「课程名称」），就把那个完整词写进同义词表的精确项里。
  */
-const MIN_ASCII_CONTAIN = 3
+const MIN_CONTAIN_LEN = 3
 
 /**
  * 匹配列名的通用实现：拿一份"字段 → 同义词"的表，认一个表头。
@@ -79,9 +85,15 @@ export function matchIn(synonyms, header) {
   const h = String(header ?? '').trim().toLowerCase()
   if (!h) return null
 
-  // 括号提取：'学生姓名（必填）' 取出 '必填' 去比对，同时 h 本身也照常参与匹配
+  // 括号分两半认：
+  //   · base —— 去掉括号后的"主词"（'学生姓名（必填）' → '学生姓名'），
+  //     与 importMapping.normalizeHeader 同一条规则。主词才是真正的表头，
+  //     括号里的「必填 / 敏感」只是给人看的补充说明。
+  //   · extracted —— 括号里的文字，偶尔本身就是字段名（这里原样保留它参与精确匹配）。
+  // 没有括号时 base 就是 h，extracted 也为 h，退化成普通表头。
+  const base = h.replace(/[（(][^）)]*[）)]/g, '').trim().toLowerCase() || h
   const bracketMatch = h.match(/[（(](.+?)[）)]/)
-  const extracted = bracketMatch ? bracketMatch[1].trim() : h
+  const extracted = bracketMatch ? bracketMatch[1].trim().toLowerCase() : h
 
   let best = null
   let bestLen = 0
@@ -91,12 +103,12 @@ export function matchIn(synonyms, header) {
       const s = String(raw).toLowerCase()
       if (!s) continue
 
-      if (s === extracted || s === h) return field
+      if (s === base || s === extracted || s === h) return field
 
-      // 归一化后再判断纯 ASCII，顺带把小写化带来的长度变化算进去
-      if (/^[\x20-\x7e]+$/.test(s) && s.length < MIN_ASCII_CONTAIN) continue
+      // 短词（ASCII 或中文）只做精确匹配，不参与包含匹配 —— 见 MIN_CONTAIN_LEN 的说明。
+      if (s.length < MIN_CONTAIN_LEN) continue
 
-      if ((extracted.includes(s) || h.includes(s)) && s.length > bestLen) {
+      if ((base.includes(s) || extracted.includes(s) || h.includes(s)) && s.length > bestLen) {
         bestLen = s.length
         best = field
       }
@@ -229,11 +241,33 @@ export function parseCsvTable(text, options = {}) {
     return { headers: [], rows: [], lines: [] }
   }
 
-  const headers = parseCsvLine(kept[0].text, options)
+  // 材料「原样」读（trim:false）不探测表头、不补列名、不去空格 —— 上传材料要保留
+  // 文件里的原始字段名与值（见 utils/materialImport.js 的「不 trim」契约）。
+  if (options.trim === false) {
+    const headers = parseCsvLine(kept[0].text, options)
+    const rows = []
+    const lines = []
+    for (let i = 1; i < kept.length; i++) {
+      rows.push(parseCsvLine(kept[i].text, options))
+      lines.push(kept[i].no)
+    }
+    return { headers, rows, lines }
+  }
+
+  // 表头可能不在「第 1 个非空行」（第一行是标题/说明），逐行打分挑出最像表头的那一行。
+  // 先解析出每行的单元格矩阵再交给 headerDetect；`kept[i].no` 才是原文件真实行号，
+  // 空行没进 kept，所以行号不能按下标+1 算，得用 kept 里记着的 no。
+  const cellMatrix = kept.map((/** @type {any} */ k) => parseCsvLine(k.text, options))
+  const { index: headerIndex, row: headerRow } = detectHeaderRow(cellMatrix)
+  let width = 0
+  for (const cells of cellMatrix) width = Math.max(width, cells.length)
+  const headers = fillHeaderGaps(headerRow, cellMatrix, headerIndex, width)
   const rows = []
   const lines = []
-  for (let i = 1; i < kept.length; i++) {
-    rows.push(parseCsvLine(kept[i].text, options))
+  for (let i = headerIndex + 1; i < kept.length; i++) {
+    const cells = cellMatrix[i] || []
+    if (!cells.some((/** @type {any} */ v) => !isBlankCell(v))) continue
+    rows.push(Array.from({ length: width }, (_, j) => cells[j] ?? ''))
     lines.push(kept[i].no)
   }
   return { headers, rows, lines }

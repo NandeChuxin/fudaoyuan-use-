@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { SYNONYMS } from '../src/renderer/src/utils/dataSheets.js'
 import {
-  normalizeHeader, similarity, suggestFields, suggestForHeaders, describeSuggestions, MIN_SUGGEST_SCORE
+  normalizeHeader, similarity, suggestFields, suggestForHeaders, describeSuggestions, MIN_SUGGEST_SCORE,
+  inferCellType
 } from '../src/renderer/src/utils/importMapping.js'
 
 /**
@@ -84,5 +85,25 @@ describe('suggestForHeaders / describeSuggestions：对话框直接用的形状'
   it('非数组 / 空输入不抛', () => {
     expect(suggestForHeaders(null)).toEqual([])
     expect(suggestForHeaders([])).toEqual([])
+  })
+})
+
+describe('inferCellType：未识别列弹窗里的「推断类型」', () => {
+  it('按样例值推断，空值给「未知」', () => {
+    expect(inferCellType('')).toBe('未知')
+    expect(inferCellType(null)).toBe('未知')
+    expect(inferCellType(undefined)).toBe('未知')
+    expect(inferCellType('   ')).toBe('未知')
+  })
+  it('日期 / 数字 / 开关 / 文本', () => {
+    expect(inferCellType('2026-10-08')).toBe('日期')
+    expect(inferCellType('2026/10/08')).toBe('日期')
+    expect(inferCellType('2026年10月08日')).toBe('日期')
+    expect(inferCellType('86')).toBe('数字')
+    expect(inferCellType('-3.5')).toBe('数字')
+    expect(inferCellType('是')).toBe('开关')
+    expect(inferCellType('false')).toBe('开关')
+    expect(inferCellType('张三')).toBe('文本')
+    expect(inferCellType('计算机1班')).toBe('文本')
   })
 })

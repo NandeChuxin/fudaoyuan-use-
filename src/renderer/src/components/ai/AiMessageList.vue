@@ -266,7 +266,21 @@
               <div v-for="(q, qi) in msg.fileImport.questions" :key="q.key || qi" class="file-import__question">
                 <label>{{ q.label }}</label>
                 <el-select
-                  v-if="q.type === 'select'"
+                  v-if="q.type === 'multiselect'"
+                  v-model="q.value"
+                  multiple
+                  size="small"
+                  :placeholder="q.placeholder || '请选择'"
+                >
+                  <el-option
+                    v-for="opt in q.options"
+                    :key="opt.value"
+                    :label="opt.label"
+                    :value="opt.value"
+                  />
+                </el-select>
+                <el-select
+                  v-else-if="q.type === 'select'"
                   v-model="q.value"
                   size="small"
                   :placeholder="q.placeholder || '请选择'"

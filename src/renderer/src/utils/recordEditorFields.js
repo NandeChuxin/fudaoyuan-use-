@@ -29,7 +29,7 @@ import {
   TALK_WAYS, PCONTACT_WAYS, PCONTACT_RESULTS, WARNHELP_STATUS, WARNHELP_TYPES,
   ATTENDANCE_TYPES, PSYCH_RISK_LEVELS, DISCIPLINE_TYPES, DISCIPLINE_REFLECTION,
   DISCIPLINE_STATUS, SAFETY_TYPES, SAFETY_LEVELS, SAFETY_STATUS, GRADUATE_STATUS,
-  LEAVE_STATUS, ZONGCE_GRADES, ZONGCE_DIMENSIONS, ZONGCE_TOTAL_MAX,
+  LEAVE_STATUS, ZONGCE_GRADES, ZONGCE_DIMENSIONS, ZONGCE_TOTAL_MAX, ZONGCE_CATEGORY_FIELDS,
   COMP_LEVELS, COMP_GRADES,
   COMP_WORK_TYPES, AUTHOR_ORDERS, PARTY_KINDS, PARTY_STAGES, LEAGUE_STAGES
 } from './constants/status'
@@ -312,10 +312,13 @@ export const RECORD_EDITOR_FIELDS = {
   zongce: {
     title: '综测成绩',
     fields: [
-      input('term', '学期', { placeholder: '如：2025-2026学年第一学期' }),
+      // 学期取消自由输入：按官方「20XX-20XX学年第X学期」现算下拉（同 scores 的
+      // term 口径），历史数据里的学期名经 matchTerm 归一后仍能对上（兼容）。
+      sel('term', '学期', () => termOptions(), { placeholder: '选择学期' }),
       num('total', '总分', { max: ZONGCE_TOTAL_MAX }),
       sel('grade', '等级', ZONGCE_GRADES),
       num('rank', '排名'),
+      ...ZONGCE_CATEGORY_FIELDS.map(d => num(d.key, d.label, d.max != null ? { max: d.max } : {})),
       ...ZONGCE_DIMENSIONS.map(d => num(d.key, d.label, { max: d.max })),
       area('notes', '备注')
     ]

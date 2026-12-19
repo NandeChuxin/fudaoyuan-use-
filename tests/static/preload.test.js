@@ -100,6 +100,7 @@ function mainRegisteredChannels() {
     // 哪个源到期、页面怎么解析仍在渲染层 —— 见 main/feeds/scheduler.js 的文件头。
     'feeds/scheduler.js',
     'llm/llmEngine.js', 'llm/modelManager.js',
+    'llm/cloudModel/cloudModelIpc.js',
     // 语义检索（B2-1）：embedding:status / embedding:embed，bge 随包只读。
     'llm/embeddingEngine.js',
     // 离线激活码（1.1）：license:status / license:activate（RSA 验签在主进程）。
@@ -204,7 +205,7 @@ describe('白名单形状', () => {
     // 选「打开并继续」），那时渲染层只有靠这条推送才知道状态变了。
     // lock:requested（J2）：主进程要求上锁（休眠唤醒 / 离开超时 / 托盘还原前）的唯一推送。
     // 原 startup:restored 已随 J2 撤销 —— 托盘还原不再重播开机动画。
-    expect([...subs].sort()).toEqual(['cadre-sync:blob-progress', 'cadre-sync:blob-received', 'cadre-sync:incoming', 'feeds:tick', 'llm:done', 'llm:progress', 'llm:thinking', 'lock:requested', 'models:progress', 'net:changed', 'update:status'])
+    expect([...subs].sort()).toEqual(['cadre-sync:blob-progress', 'cadre-sync:blob-received', 'cadre-sync:incoming', 'cloud:done', 'cloud:progress', 'feeds:tick', 'llm:done', 'llm:progress', 'llm:thinking', 'lock:requested', 'models:progress', 'net:changed', 'update:status'])
     expect([...channels].filter((c) => subs.has(c))).toEqual([])
   })
 

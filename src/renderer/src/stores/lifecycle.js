@@ -196,7 +196,11 @@ export function createLifecycle({ refs, persistence, getSnapshot, state }) {
     refs.reviewRounds.value = data.reviewRounds || []
     refs.partyMeetings.value = data.partyMeetings || []
     refs.majorScores.value = data.majorScores || []
+    refs.majorZongce.value = data.majorZongce || []
     refs.materials.value = data.materials || []
+    refs.zongcePeriods.value = data.zongcePeriods || []
+    refs.zongceConfigs.value = data.zongceConfigs || []
+    refs.zongceDeclarations.value = data.zongceDeclarations || []
   }
 
   /**

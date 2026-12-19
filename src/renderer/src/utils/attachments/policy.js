@@ -110,6 +110,18 @@ export const ATTACHMENT_POLICIES = {
     ],
     required: ['meetingPhoto', 'meetingRecord'],
     sensitive: true
+  },
+  'zongce.declaration': {
+    label: '综测申报证明材料',
+    categories: [
+      { value: 'certificate', label: '获奖证书' },
+      { value: 'proof', label: '证明材料' },
+      { value: 'publication', label: '刊物/录用/检索页' },
+      { value: 'photo', label: '现场照片' },
+      { value: 'other', label: '其他' }
+    ],
+    required: [],
+    sensitive: false
   }
 }
 

@@ -35,7 +35,7 @@ import { dayValue, periodValue } from './schedule'
 import { buildScheduleGrid } from './scheduleGrid'
 import { termOptions, termsInUse } from './term'
 import {
-  ZONGCE_GRADES, ZONGCE_DIMENSIONS, ZONGCE_TOTAL_MAX,
+  ZONGCE_GRADES, ZONGCE_DIMENSIONS, ZONGCE_TOTAL_MAX, ZONGCE_CATEGORY_FIELDS,
   COMP_LEVELS, COMP_GRADES, COMP_CLASSES, COMP_WORK_TYPES, AUTHOR_ORDERS, COMP_STATUS
 } from './constants/status'
 import {
@@ -693,34 +693,53 @@ function validDateString(value) {
 
 const ZONGCE_ALIASES = {
   ...STUDENT_LINK_ALIASES,
-  term: ['学期', '综测学期'],
-  total: ['总分', '综测总分'],
-  grade: ['等级', '综测等级'],
-  rank: ['排名', '名次'],
-  moral: ['思想品德'],
-  academic: ['学业水平'],
-  physical: ['体育健康'],
-  aesthetic: ['美育素养'],
-  labor: ['劳动实践'],
-  innovation: ['创新实践'],
+  // 班级列：综测表常带「班级」，保留下来让成绩页按班级呈现。
+  // 单班综测（zongce）不把班级当主键，但记录里带上班级，
+  // 「只上传了某班综测、还没建该班名单/学业成绩」时也能按班级显示。
+  className: ['班级', '所在班级', '班', 'class', 'className'],
+  class: ['班级', '所在班级', 'class'],
+  term: ['学期', '综测学期', '测评学期', '学年学期', '学年', '所属学期', '测评学年', '测评年度', '学年学期名称'],
+  total: ['总分', '综测总分', '综合得分', '综合素质分', '综合测评成绩', '测评总分', '综合成绩', '总成绩', '综测成绩', '合计', '综合分', '测评总得分', '综合测评总成绩', '综合素质测评得分', '综合素质测评成绩', '测评得分', '综合测评得分', '综合素质测评总分', '综合测评总分'],
+  grade: ['等级', '综测等级', '测评等级', '综合等级', '评定等级', '档次'],
+  rank: ['排名', '名次', '专业排名', '班级排名', '综合排名', '综合素质测评排名', '综合测评排名', '测评排名', '综合素质排名'],
+  moral: ['思想品德', '德育', '德育分', '思想品德分', '思想素质', '品德'],
+  academic: ['学业水平', '智育', '智育分', '学业成绩', '学习成绩', '学业', '智育成绩'],
+  physical: ['体育健康', '体育', '体育分', '文体', '体质健康', '体育成绩'],
+  aesthetic: ['美育素养', '美育', '美育分', '艺术', '艺术素养', '美育成绩'],
+  labor: ['劳动实践', '劳育', '劳育分', '劳动', '劳动教育', '劳动成绩'],
+  innovation: ['创新实践', '实践', '实践分', '创新能力', '科创', '创新创业', '实践成绩'],
+  // 官方三大类口径字段（学工函〔2024〕3号）：真实成绩单的分项/中间值落点，
+  // 只做原始记录、不做六维式上限校验（见 ZONGCE_CATEGORY_FIELDS）。
+  basicScore: ['基本素质得分'],
+  academicScore: ['学业学术得分'],
+  practiceScore: ['实践能力得分'],
+  weightedAvg: ['加权平均成绩', '加权平均分'],
+  academicResearch: ['学术科研得分'],
+  practiceRaw: ['实践能力班级打分'],
   notes: ['备注', '说明']
 }
 
 const ZONGCE_COLUMNS = [
   { key: 'studentNo', label: '学号', example: '2024001', required: true },
   { key: 'studentName', label: '姓名', example: '张三' },
-  { key: 'term', label: '学期', example: '2025-2026学年第一学期', required: true },
+  { key: 'className', label: '班级', example: '计算机1班' },
+  { key: 'term', label: '学期', example: '2025-2026学年第一学期', required: false },
   { key: 'total', label: '总分', example: '86', required: true },
   { key: 'grade', label: '等级', example: '良好' },
   { key: 'rank', label: '排名', example: '3' },
-  ...ZONGCE_DIMENSIONS.map(d => ({ key: d.key, label: d.label, example: '', required: false })),
+  ...ZONGCE_CATEGORY_FIELDS.map(d => ({ key: d.key, label: d.label, example: '', required: false })),
   { key: 'notes', label: '备注', example: '' }
 ]
 
 /** @param {any} raw */
 function normalizeZongce(raw) {
   const out = normalizeStringRecord(raw)
-  for (const key of ['total', 'rank', ...ZONGCE_DIMENSIONS.map(d => d.key)]) numericField(out, key)
+  const numericKeys = [
+    'total', 'rank',
+    ...ZONGCE_DIMENSIONS.map(d => d.key),
+    ...ZONGCE_CATEGORY_FIELDS.map(d => d.key)
+  ]
+  numericKeys.forEach(k => numericField(out, k))
   out.id = out.id || uid('zc')
   out.createdAt = out.createdAt || today()
   return out
@@ -734,11 +753,13 @@ function validateZongce(rec) {
   if (rec.total < 0 || rec.total > ZONGCE_TOTAL_MAX) return `总分要在 0~${ZONGCE_TOTAL_MAX} 之间`
   if (rec.grade && !ZONGCE_GRADES.includes(rec.grade)) return `等级「${rec.grade}」不认识`
   if (rec.rank !== '' && rec.rank != null && typeof rec.rank !== 'number') return `排名「${rec.rank}」不是数字`
-  for (const dim of ZONGCE_DIMENSIONS) {
-    const v = rec[dim.key]
+  // 官方三大类字段：只要求「是数字」，不设六维式的上限 —— 真实成绩单里
+  // 加权平均成绩（weightedAvg）是百分制、可超 100，学术科研/实践能力班级打分
+  // 有各自封顶（见 utils/zongce/rules.js），不是这里硬编码的 35/20/15。
+  for (const field of ZONGCE_CATEGORY_FIELDS) {
+    const v = rec[field.key]
     if (v === '' || v == null) continue
-    if (typeof v !== 'number') return `${dim.label}「${v}」不是数字`
-    if (v < 0 || v > dim.max) return `${dim.label}要在 0~${dim.max} 之间`
+    if (typeof v !== 'number') return `${field.label}「${v}」不是数字`
   }
   return null
 }
@@ -1108,7 +1129,28 @@ export const DATA_SHEETS = {
     keyAll: true,
     normalize: normalizeScore,
     validate: validateScore,
+    // 学期手动下拉选择，不从文件里猜、也不问「学期对应哪一列」：成绩表的学期往往
+    // 藏在文件名/考试名称里，或干脆不写。这里与综测一致——导入前在下拉里选好学期
+    // 再注进每一行；文件里自己写了学期且与所选不一致的行会提示丢弃。
+    scope: [
+      {
+        key: 'term',
+        label: '学期',
+        required: false,
+        options: (/** @type {any} */ store) => termOptions({
+          extra: [...termsInUse('scores', store.scores), store.settings?.semesterLabel]
+        }),
+        default: (/** @type {any} */ store) => store.settings?.semesterLabel || ''
+      }
+    ],
     prepare: (/** @type {any} */ rows, /** @type {any} */ { store }) => prepareScoreCourseLinks(rows, store),
+    /**
+     * 成绩也认「宽表」形状：教务导出的期末成绩汇总表一行一个学生、多门课各占一列
+     * （表头「机械原理[2]」，值是分数）。识别与转置见 utils/scoreWide.js，
+     * 导入对话框据此在选完文件后直接转成"谁 + 科 + 分"的长表，再走同一套
+     * 认人 / 预演 / 落库 / 撤销。认不出宽表时照旧走长表列映射，两条路并存。
+     */
+    wideShape: true,
     idPrefix: 'score',
     template: [
       { key: 'studentNo', label: '学号', example: '2024001', required: true },
@@ -1339,6 +1381,10 @@ export const DATA_SHEETS = {
     fields: RECORD_EDITOR_FIELDS.zongce.fields,
     aliases: ZONGCE_ALIASES,
     student: true,
+    // 综测成绩允许「名单里还没有这个学生、但行里带了班级」时落库：
+    // 班级来自上传表格本身，不因为少建了该班的名单/学业成绩就把整行综测丢掉
+    // （这正是「只上传了二班综测」时二班综测成绩看不到的根因之一）。
+    allowOrphanWhenClassed: true,
     key: ['studentName', 'term'],
     keyAll: true,
     normalize: normalizeZongce,
@@ -1347,6 +1393,71 @@ export const DATA_SHEETS = {
     template: ZONGCE_COLUMNS,
     templateSensitive: [],
     export: ZONGCE_COLUMNS,
+    exportSensitive: [],
+    /**
+     * 学期**手动填写**，不从文件里猜：测评单的「学期」常叫成「测评学年/学年」或干脆
+     * 不写，死认文件里的学期列会让整份表认不出。这里与课表的做法一致 —— 导入前
+     * 先选好「学期」，再注进每一行；文件里自己写了学期且与所选不一致的行会提示丢弃。
+     * 记录身份仍含 term（一个学生 × 一个学期 = 一条综测），由 scope 注入后照常归档。
+     */
+    scope: [
+      {
+        key: 'term',
+        label: '学期',
+        required: true,
+        options: (/** @type {any} */ store) => termOptions({
+          extra: [...termsInUse('zongce', store.zongce), store.settings?.semesterLabel]
+        }),
+        default: (/** @type {any} */ store) => store.settings?.semesterLabel || ''
+      }
+    ]
+  },
+
+  // 专业综测池——跨班综测成绩（第二批）：与 majorScores 对称，文件里可出现多个班的学生，
+  // 落独立集合 majorZongce。字段复用 zongce（total + 三大类/六维），另加 className/major 用于
+  // 按班级归档。身份 = 班级 + 学号 + 学期（一个学生一个学期一条专业综测）。
+  majorZongce: {
+    collection: 'majorZongce',
+    label: '专业综测成绩',
+    fields: null,
+    // 专业综测跨班：加 className/class 别名识别「班级」列（zongce 单班不需要）。
+    aliases: { ...ZONGCE_ALIASES, className: ['班级', '所在班级', '班', 'class', 'className'], class: ['班级', '所在班级'] },
+    key: ['className', 'studentNo', 'term'],
+    keyAll: true,
+    // 复用 zongce 的归一/校验（total/term/维度数字 + 总分上限），身份由上面 key 保证。
+    normalize: normalizeZongce,
+    validate: validateZongce,
+    idPrefix: 'mjz',
+    // 注意：**不能**设 student:true —— 那会在认人后删掉 studentNo（"学号只用来认人"），
+    // 而本表主键就含 studentNo，删了签名就落空（"缺少 班级/学号/学期，归档不了"）。
+    // 与 majorScores 一致：跨班池自己按 key 归档；与名单的匹配在 AI 导入层先做（mjz.match）。
+    template: [
+      { key: 'major', label: '专业', example: '计算机科学与技术' },
+      { key: 'className', label: '班级', example: '计算机1班', required: true },
+      { key: 'studentNo', label: '学号', example: '2024001', required: true },
+      { key: 'studentName', label: '姓名', example: '张三' },
+      { key: 'term', label: '学期', example: '2025-2026学年第一学期', required: true },
+      { key: 'total', label: '总分', example: '86', required: true },
+      { key: 'grade', label: '等级', example: '良好' },
+      { key: 'rank', label: '排名', example: '3' },
+      ...ZONGCE_CATEGORY_FIELDS.map((/** @type {any} */ d) => ({ key: d.key, label: d.label, example: '', required: false })),
+      ...ZONGCE_DIMENSIONS.map((/** @type {any} */ d) => ({ key: d.key, label: d.label, example: '', required: false })),
+      { key: 'notes', label: '备注', example: '' }
+    ],
+    templateSensitive: [],
+    export: [
+      { key: 'major', label: '专业' },
+      { key: 'className', label: '班级' },
+      { key: 'studentNo', label: '学号' },
+      { key: 'studentName', label: '姓名' },
+      { key: 'term', label: '学期' },
+      { key: 'total', label: '总分' },
+      { key: 'grade', label: '等级' },
+      { key: 'rank', label: '排名' },
+      ...ZONGCE_CATEGORY_FIELDS.map((/** @type {any} */ d) => ({ key: d.key, label: d.label })),
+      ...ZONGCE_DIMENSIONS.map((/** @type {any} */ d) => ({ key: d.key, label: d.label })),
+      { key: 'notes', label: '备注' }
+    ],
     exportSensitive: []
   },
 

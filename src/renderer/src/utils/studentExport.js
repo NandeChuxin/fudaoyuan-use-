@@ -147,11 +147,15 @@ export function buildStudentMarkdown(student, profile, { demo = false } = {}) {
   if (ac.zongce && ac.zongce.length) {
     lines.push('**综测成绩**', '')
     for (const z of ac.zongce) {
+      const cat = [
+        ['基本素质', z.basicScore], ['学业学术', z.academicScore], ['实践能力', z.practiceScore]
+      ].filter((/** @type {any[]} */ [, v]) => v !== undefined && v !== null && v !== '')
       const dims = /** @type {any[]} */ ([
         ['思想品德', z.moral], ['学业水平', z.academic], ['体育健康', z.physical],
         ['美育素养', z.aesthetic], ['劳动实践', z.labor], ['创新实践', z.innovation]
       ].filter((/** @type {any[]} */ [, v]) => v !== undefined && v !== null && v !== ''))
-      const dimText = dims.length ? `（${dims.map(([l, v]) => `${l} ${v}`).join('、')}）` : ''
+      const scoreParts = cat.length ? cat : dims
+      const dimText = scoreParts.length ? `（${scoreParts.map(([l, v]) => `${l} ${v}`).join('、')}）` : ''
       lines.push(`- **${z.term || '（未填学期）'}**：总分 ${z.total ?? '-'}${z.grade ? `，${z.grade}` : ''}${z.rank ? `，班级第 ${z.rank} 名` : ''}${dimText}`)
     }
     lines.push('')

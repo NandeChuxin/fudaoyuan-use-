@@ -79,8 +79,13 @@
       v-else
       icon="DataLine"
       title="还没有课程数据"
-      description="课程会从现有成绩和课表中自动生成；也可以继续录入成绩后再回来查看。"
-    />
+      description="示例：每门课程显示课程名称、课程代码、学分与考核方式（如「高等数学 · 5 学分 · 考试」），录入成绩后按课程聚合均分、及格率与不及格人数，并按最新成绩折算绩点（满绩点 4.0）。以上为示例，不写入业务数据。"
+      :guide="['点上方「新增课程」或「导入课程」建一门', '到「学业成绩」页导入或录入该课成绩', '回到这里查看该课程的均分、及格率与绩点']"
+    >
+      <template #action>
+        <el-button size="small" type="primary" plain @click="openNewCourse">新增课程</el-button>
+      </template>
+    </EmptyState>
 
     <CourseEditorDialog
       v-model="editorOpen"

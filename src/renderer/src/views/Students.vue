@@ -452,8 +452,13 @@ function openClass(className) {
 /** 空态主动作：还没有班级/学生时，直接打开本页导入，不再绕去设置。 */
 
 function onImported() {
-  // 导入完成后 store 已响应式更新，这里只负责把页头搜索清掉，避免新名单被旧条件挡住。
+  // 导入完成后 store 已响应式更新，但页面还停在旧的班级筛选 / 搜索条件上时，
+  // 新导入的名单会被那些旧条件挡在视野外，看着像「导进去了但名单还是空的」。
+  // 这里回到「全部学生」视图并清掉搜索，保证刚导入的名单立刻可见。
+  // （重进页面仍空白的那条路，就是 workspaceClass 被持久化、切回来又被 watch 同步回旧班 ——
+  //   一并在这里清掉。）
   searchQuery.value = ''
+  backToClasses()
 }
 function backToClasses() {
   activeClass.value = ''

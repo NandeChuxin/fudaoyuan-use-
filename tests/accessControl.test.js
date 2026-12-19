@@ -31,7 +31,7 @@ beforeEach(() => {
 
 describe.skipIf(!cadreBuild)('访问矩阵 · 班干部按职务放行', () => {
   it('矩阵里登记了用户确认的全部口径（2026-12-17 B0-D1）', () => {
-    expect(ACCESS_MATRIX.scores).toEqual(['counselor', 'cadre:学习委员'])
+    expect(ACCESS_MATRIX.scores).toEqual(['counselor', 'cadre:班长', 'cadre:团支书'])
     expect(ACCESS_MATRIX.psych).toEqual(['counselor', 'cadre:心理委员'])
     expect(ACCESS_MATRIX.dorm).toEqual(['counselor', 'cadre:生活委员'])
     expect(ACCESS_MATRIX.attendance).toEqual(['counselor', 'cadre:班长'])
@@ -45,12 +45,12 @@ describe.skipIf(!cadreBuild)('访问矩阵 · 班干部按职务放行', () => {
     expect(ACCESS_MATRIX.org).toContain('student')
   })
 
-  it('班长：可看考勤/假期/住宿，不再默认可见成绩、心理、宿舍', () => {
+  it('班长：可看考勤/假期/住宿/成绩，不可见心理、宿舍', () => {
     beSession({ role: 'cadre', position: '班长', studentNo: '2024001' })
     expect(viewerRole()).toBe('cadre')
     expect(viewerPosition()).toBe('班长')
     expect(canAccessDomain('attendance')).toBe(true)
-    expect(canAccessDomain('scores')).toBe(false)
+    expect(canAccessDomain('scores')).toBe(true)
     expect(canAccessDomain('psych')).toBe(false)
     expect(canAccessDomain('dorm')).toBe(false)
     expect(canAccessDomain('tasks')).toBe(true)
@@ -59,17 +59,17 @@ describe.skipIf(!cadreBuild)('访问矩阵 · 班干部按职务放行', () => {
     expect(canAccessDomain('finance')).toBe(false)
   })
 
-  it('团支书：不再默认可见成绩、心理、考勤', () => {
+  it('团支书：可看成绩，不可见心理、考勤', () => {
     beSession({ role: 'cadre', position: '团支书', studentNo: '2024002' })
-    expect(canAccessDomain('scores')).toBe(false)
+    expect(canAccessDomain('scores')).toBe(true)
     expect(canAccessDomain('psych')).toBe(false)
     expect(canAccessDomain('attendance')).toBe(false)
     expect(canVisitDomain('leave')).toBe(false)
   })
 
-  it('学习委员：可看全班成绩，不可看心理/宿舍/考勤', () => {
+  it('学习委员：不再默认可见成绩，不可看心理/宿舍/考勤', () => {
     beSession({ role: 'cadre', position: '学习委员', studentNo: '2024005' })
-    expect(canAccessDomain('scores')).toBe(true)
+    expect(canAccessDomain('scores')).toBe(false)
     expect(canAccessDomain('psych')).toBe(false)
     expect(canAccessDomain('dorm')).toBe(false)
     expect(canAccessDomain('attendance')).toBe(false)
@@ -172,7 +172,8 @@ describe.skipIf(!cadreBuild)('AI 写工具的角色闸门（2026-12-03 P0）', (
     // AI 链路集成点：validateWrite 必须在字段校验之前先过角色闸门
     const denied = validateWrite(store, { tool: 'createDiscipline', params: {} })
     expect(denied.ok).toBe(false)
-    expect(denied.reason).toContain('不开放')
+    expect(denied.reason).toContain('无权写入')
+    expect(denied.reason).toContain('处分')
   })
 })
 

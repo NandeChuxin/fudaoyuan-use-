@@ -49,7 +49,7 @@
  * 于是那条路一直落到 refuseIfOff 的"不认识的动作"分支：弹窗文案兜底成 link 那条，
  * 「只这一次」的放行也永远登记不上，等于反馈发信完全没有闸门（2026-10 评审发现）。
  */
-const NET_KINDS = ['model', 'update', 'feed', 'link', 'mailto', 'feedback']
+const NET_KINDS = ['model', 'update', 'feed', 'link', 'mailto', 'feedback', 'cloud']
 
 /** 偏好文件。机器偏好，不是业务数据。 */
 const PREF_FILE = 'net-pref.json'

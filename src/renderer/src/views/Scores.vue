@@ -290,7 +290,12 @@
               <div class="score-panel-head">
                 <div>
                   <h3>{{ classDrawerName || '绩点排名' }}</h3>
-                  <p>{{ gpaSemester || '全部学期' }} · 满绩点 4.0</p>
+                  <p>
+        {{ gpaSemester || '全部学期' }} · 满绩点 4.0
+        <el-tooltip content="绩点 = 每门课最新成绩按百分制换算（90+ 为 4.0，60 为 1.0），再按学分加权平均" placement="top">
+          <el-icon :size="12" class="score-tip-icon"><QuestionFilled /></el-icon>
+        </el-tooltip>
+      </p>
                 </div>
               </div>
               <div v-if="classGpaStats.count" class="score-stats">
@@ -312,7 +317,11 @@
                     <template #default><span class="detail-link">查看 →</span></template>
                   </el-table-column>
                 </el-table>
-                <EmptyState v-else icon="DataLine" title="该班暂无绩点数据" />
+                <EmptyState v-else icon="DataLine" title="该班暂无绩点数据">
+                  <template #action>
+                    <el-button size="small" type="primary" plain @click="goImportScores">导入学业成绩</el-button>
+                  </template>
+                </EmptyState>
               </el-card>
             </template>
 
@@ -465,9 +474,10 @@ import {
   buildSemesterList, buildZongceTermList,
   makeScoreMetrics, makeZongceMetrics,
   buildClassAcademicStats, buildClassZongceStats,
-  buildRanks, buildCourseGroups, courseState, countFailedCourses, courseGpa, tlDotClass
+  buildRanks, buildCourseGroups, courseState, countFailedCourses, courseGpa, tlDotClass,
+  buildMajorAcademicRanks, buildMajorZongceRanks
 } from '../utils/scoreBoard'
-import { ZONGCE_GRADES, ZONGCE_DIMENSIONS, ZONGCE_TOTAL_MAX } from '../utils/constants/status'
+import { ZONGCE_GRADES, ZONGCE_TOTAL_MAX, ZONGCE_CATEGORY_FIELDS } from '../utils/constants/status'
 import EmptyState from '../components/feedback/EmptyState.vue'
 import EditorModal from '../components/modal/EditorModal.vue'
 import PageHeader from '../components/common/PageHeader.vue'
@@ -482,6 +492,7 @@ import MajorRankTable from '../components/scores/MajorRankTable.vue'
 import { DATA_SHEETS } from '../utils/dataSheets'
 import { downloadSheetTemplate } from '../utils/sheetDownload'
 import { buildCreditResolvers } from '../utils/creditResolver'
+import { sortClasses } from '../utils/classList'
 
 const store = useAppStore()
 const route = useRoute()
@@ -552,7 +563,16 @@ onMounted(() => {
 onBeforeUnmount(() => window.removeEventListener('resize', syncViewportHeight))
 const scoreRankMaxHeight = computed(() => Math.max(360, Math.min(760, viewportHeight.value - 280)))
 
-const majorList = computed(() => [...new Set(store.students.map(s => s.major).filter(Boolean))].sort())
+// 专业清单：名册里的专业 ∪ 专业成绩池(majorScores) ∪ 专业综测池(majorZongce) 里出现的专业。
+// 上传的专业成绩表会带「专业」列，单靠名册取专业时，只上传了专业成绩、还没建该专业学生
+// 名册的情况下专业下拉就选不到，专业排名自然看不到 —— 这里把三处专业合并去重。
+const majorList = computed(() => {
+  const set = new Set()
+  for (const s of store.students) if (s.major) set.add(String(s.major).trim())
+  for (const r of (store.majorScores || [])) if (r.major) set.add(String(r.major).trim())
+  for (const r of (store.majorZongce || [])) if (r.major) set.add(String(r.major).trim())
+  return [...set].filter(Boolean).sort((a, b) => a.localeCompare(b, 'zh'))
+})
 
 // ===== 取数层：索引 + 单人指标（算法都在 utils/scoreBoard.js） =====
 //
@@ -566,16 +586,69 @@ const creditOptions = computed(() => buildCreditResolvers({
   fallbackTerm: store.settings?.semesterLabel || ''
 }))
 const metrics = computed(() => makeScoreMetrics(scoreIndex.value, creditOptions.value))
-const zongceIndex = computed(() => buildZongceIndex(store.zongce))
+// 综测成绩有两份落库来源：单班综测（zongce）与跨班专业综测（majorZongce）。
+// 成绩页「综测成绩」要把两份都摆出来 —— 否则「专业综测」导入成功、却在成绩页
+// 看不到（能导入、看不到），正是二班综测缺失的又一根因。二者字段同构（studentName
+// + term + total + grade/rank），majorZongce 额外带 className，合并取数即可。
+const allZongce = computed(() => [
+  ...(store.zongce || []),
+  ...(store.majorZongce || [])
+])
+const zongceIndex = computed(() => buildZongceIndex(allZongce.value))
 const zongceMetrics = computed(() => makeZongceMetrics(zongceIndex.value))
 
 const semesterList = computed(() => buildSemesterList(store.scores))
-const zongceTermList = computed(() => buildZongceTermList(store.zongce))
+const zongceTermList = computed(() => buildZongceTermList(allZongce.value))
 
 // 当前视角里的名单：班级排名与班级统计都从这两份来
 const classNames = computed(() => store.students.filter(s => s.class === classDrawerName.value).map(s => s.name))
 const namesOfMajor = (maj) => store.students.filter(s => s.major === maj).map(s => s.name)
 function classNamesOf(cls) { return store.students.filter(s => s.class === cls).map(s => s.name) }
+
+// 综测记录的班级：记录自带的 className/class 优先，其次按姓名回查名单，查不到归空。
+// 综测表常带「班级」列，而且「只上传了某班综测、没上传该班名单/学业成绩」是常态 ——
+// 不能因为名单里没有这个班的学生，就把一整班综测藏起来（这就是二班综测看不到的根因）。
+function zongceClassOf(/** @type {any} */ z) {
+  return String(z?.className || z?.class || store.classOf(z?.studentName) || '').trim()
+}
+
+// 综测页的班级候选 = 名册班级 ∪ 综测记录里出现的班级（含名单还没建的班）。
+// 排序复用名册同一份自然序（utils/classList 的 sortClasses）。
+const zongceClassOptions = computed(() => {
+  const set = new Set(classOptions.value.map((/** @type {any} */ c) => String(c)))
+  for (const z of allZongce.value) {
+    const c = zongceClassOf(z)
+    if (c) set.add(c)
+  }
+  return sortClasses([...set])
+})
+
+// 综测记录按班级分组：班名来自记录本身/名册，而不是只从名册名单里数人。
+function zongceNamesOf(/** @type {any} */ cls) {
+  const set = new Set()
+  // 名册里这个班的学生照数不误（有名单时优先，保持历史行为）
+  for (const s of store.students) if (s.class === cls && s.name) set.add(s.name)
+  // 综测记录里落到这个班的姓名也带上（名单没建这个班时，记录自带班级）
+  for (const z of allZongce.value) {
+    if (zongceClassOf(z) === cls && z.studentName) set.add(z.studentName)
+  }
+  return [...set]
+}
+
+// 综测页签的班级选中值：名册可能没有这个班（只上传了综测、还没建名单），
+// 此时 classDrawerName 还是名册里的旧值或空值，综测面板会按这个空班名取不到任何人，
+// 结果整块空白。这里在切到综测页签、或综测班级清单变化时，若当前选中班不在
+// 综测班级里，就自动落到综测清单的第一个班，保证「表里有哪些班就显示哪些班」。
+watch(
+  [() => ui.activeTab, () => zongceClassOptions.value.length],
+  () => {
+    if (ui.activeTab !== 'zongce') return
+    const list = zongceClassOptions.value
+    if (!list.length) return
+    if (!list.includes(classDrawerName.value)) classDrawerName.value = list[0]
+  },
+  { immediate: true }
+)
 
 watch(
   classOptions,
@@ -606,8 +679,8 @@ const gpaNavItems = computed(() => classOptions.value.map(cls => {
   }
 }))
 
-const zongceNavItems = computed(() => classOptions.value.map(cls => {
-  const stats = buildClassZongceStats(classNamesOf(cls), zongceMetrics.value, zongceCardTerm.value || '')
+const zongceNavItems = computed(() => zongceClassOptions.value.map(cls => {
+  const stats = buildClassZongceStats(zongceNamesOf(cls), zongceMetrics.value, zongceCardTerm.value || '')
   return {
     name: cls,
     primary: stats.avgTotal === '-' ? '—' : `${stats.avgTotal} 分`,
@@ -685,18 +758,25 @@ const cadMajorRows = computed(() => {
   return out
 })
 
-// 学业专业排名
+// 学业专业排名：以专业成绩池 majorScores 为准，把同一专业下所有班级的学生
+// 合并后按学生加权平均分统一排名，而不是只取当前一个班（这正是上传了整个专业的
+// 成绩表、页面却只显示一个班的根因）。名册里同专业学生的本班成绩一并并入。
 const academicMajorRows = computed(() => {
   const maj = academicMajor.value
   if (!maj) return []
-  return buildRanks(
-    namesOfMajor(maj),
-    (n) => metrics.value.avg(n, ui.filterSemester),
-    (n) => ({
-      cls: store.classOf(n),
-      pct: metrics.value.pct(n, ui.filterSemester),      avg: metrics.value.avg(n, ui.filterSemester)
-    })
-  )
+  const term = String(ui.filterSemester || '')
+  // 专业成绩池（可跨班）+ 名册里同专业学生的本班成绩，合并后统一排名。
+  const local = (store.scores || []).filter((r) => {
+    if (term && !(r.examName || '').includes(term)) return false
+    const s = store.studentByName(r.studentName)
+    return s && s.major === maj
+  })
+  const records = [...(store.majorScores || []), ...local]
+  return buildMajorAcademicRanks(records, {
+    major: maj, term,
+    classOf: (n) => store.classOf(n),
+    resolveName: (nm, no) => (store.studentByIdentity(nm) || store.studentByNo(no) || store.studentByName(nm))?.name || ''
+  })
 })
 
 // ===== 绩点 GPA（满绩点 4.0） =====
@@ -735,13 +815,14 @@ const gpaMajorRows = computed(() => {
 // 一屏就是 240 个学生各扫一遍 500 多条。
 
 // 综测班级统计（当前班：平均分 + 最高分，随班级内学期选择联动）
-const classZongceStats = computed(() => buildClassZongceStats(classNames.value, zongceMetrics.value, zongceCardTerm.value || ''))
+// 名单来源用 zongceNamesOf：综测记录自带的班级也算，名单没建该班时仍能按班级出数。
+const classZongceStats = computed(() => buildClassZongceStats(zongceNamesOf(classDrawerName.value), zongceMetrics.value, zongceCardTerm.value || ''))
 
 // 综测班级排名
 const classZongceRanks = computed(() => {
   const term = zongceCardTerm.value || ''
   return buildRanks(
-    classNames.value,
+    zongceNamesOf(classDrawerName.value),
     (n) => zongceMetrics.value.totalFor(n, term),
     (n) => ({
       total: zongceMetrics.value.totalFor(n, term),
@@ -751,21 +832,24 @@ const classZongceRanks = computed(() => {
   )
 })
 
-// 综测专业排名
+// 综测专业排名：以专业综测池 majorZongce（可跨班）为准，合并单班综测里同专业学生，
+// 统一按专业排名，而不是只显示一个班。
 const zongceMajorRows = computed(() => {
   const maj = zongceMajor.value
   const term = zongceCardTerm.value || ''
   if (!maj) return []
-  return buildRanks(
-    namesOfMajor(maj),
-    (n) => zongceMetrics.value.totalFor(n, term),
-    (n) => ({
-      cls: store.classOf(n),
-      total: zongceMetrics.value.totalFor(n, term),
-      grade: zongceMetrics.value.gradeOf(n, term),
-      term: term || '总成绩（全部学期）'
-    })
-  )
+  const local = (store.zongce || []).filter((r) => {
+    if (term && String(r.term || '') !== term) return false
+    const s = store.studentByName(r.studentName)
+    return s && s.major === maj
+  })
+  const records = [...(store.majorZongce || []), ...local]
+  return buildMajorZongceRanks(records, {
+    major: maj, term,
+    classOf: (n) => store.classOf(n),
+    resolveName: (nm, no) => (store.studentByIdentity(nm) || store.studentByNo(no) || store.studentByName(nm))?.name || ''
+  })
+    .map((r) => ({ ...r, term: term || '总成绩（全部学期）' }))
 })
 
 function openClass(tab, className) {
@@ -911,12 +995,24 @@ function openScoreDetail(row) {
 
 const zongceDetailOpen = ref(false)
 const zongceDetailName = ref('')
-const zongceDetailRows = computed(() => store.zongce.filter(z => z.studentName === zongceDetailName.value))
+const zongceDetailRows = computed(() => allZongce.value.filter(z => z.studentName === zongceDetailName.value))
 function openZongceDetail(row) {
   zongceDetailName.value = row.name
   zongceDetailOpen.value = true
 }
 function zongceDimsText(row) {
+  // 先看官方三大类口径（学工函〔2024〕3号）：基本素质/学业学术/实践能力得分。
+  const category = [
+    ['基本素质', row.basicScore], ['学业学术', row.academicScore], ['实践能力', row.practiceScore]
+  ]
+  const hasCategory = category.some(([, v]) => v !== undefined && v !== null && v !== '')
+  if (hasCategory) {
+    return category
+      .filter(([, v]) => v !== undefined && v !== null && v !== '')
+      .map(([label, value]) => `${label} ${value}`)
+      .join(' · ')
+  }
+  // 回落到旧六维（老数据兼容）
   const dims = [
     ['思想品德', row.moral], ['学业水平', row.academic], ['体育健康', row.physical],
     ['美育素养', row.aesthetic], ['劳动实践', row.labor], ['创新实践', row.innovation]
@@ -1017,7 +1113,8 @@ const zongceFormFields = [
   // 设成 1 的话每打开一条老记录 el-input-number 都会把 0 静默改成 1，
   // 一保存就凭空多出一个"第一名"。这里只负责挡住负数。
   { key: 'rank', label: '班级排名', type: 'number', min: 0 },
-  ...ZONGCE_DIMENSIONS.map(d => ({ key: d.key, label: d.label, type: 'number', min: 0, max: d.max })),
+  // 官方三大类得分（学工函〔2024〕3号）：基础录入字段，上限参看 ZONGCE_CATEGORY_FIELDS。
+  ...ZONGCE_CATEGORY_FIELDS.map(d => ({ key: d.key, label: d.label, type: 'number', min: 0, ...(d.max != null ? { max: d.max } : {}) })),
   { key: 'notes', label: '备注', type: 'textarea', rows: 2 }
 ]
 

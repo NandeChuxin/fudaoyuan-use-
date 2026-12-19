@@ -106,8 +106,8 @@ describe('一次性放行：单次、单动作、有寿命', () => {
     expect(g.refuseIfOff('model')).toBeNull()
   })
 
-  it('六个动作都有自己的名字（少一个就等于那条路永远出不去）', () => {
-    expect([...NET_KINDS].sort()).toEqual(['feed', 'feedback', 'link', 'mailto', 'model', 'update'])
+  it('七个动作都有自己的名字（少一个就等于那条路永远出不去）', () => {
+    expect([...NET_KINDS].sort()).toEqual(['cloud', 'feed', 'feedback', 'link', 'mailto', 'model', 'update'])
     const g = make()
     for (const k of NET_KINDS) {
       expect(g.grantOnce(k).ok, k).toBe(true)

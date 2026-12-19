@@ -10,14 +10,14 @@
       <img
         v-if="showPhoto"
         :src="resolvedPhoto"
-        :alt="name"
+        :alt="displayName"
         class="avatar-chip__photo"
         @error="photoBroken = true"
       />
       <template v-else>{{ initials }}</template>
     </div>
     <div v-if="showInfo" class="avatar-chip__info">
-      <div class="avatar-chip__name">{{ name }}</div>
+      <div class="avatar-chip__name">{{ displayName }}</div>
       <div v-if="subText" class="avatar-chip__sub">{{ subText }}</div>
     </div>
   </div>
@@ -41,8 +41,11 @@ const props = defineProps({
 
 const store = useAppStore()
 
-// 按姓名自动匹配学生档案：头像性别配色与副标题（班级 · 性别）自动带上
-const student = computed(() => store.studentByName(props.name))
+// 同时读「姓名」和「学号」两种身份匹配学生档案：即使传入的是学号（或姓名/学号映射颠倒），
+// 也能回查到真实学生，头像性别配色、照片与副标题（班级 · 性别）才正确，而不是灰白。
+const student = computed(() => store.studentByIdentity?.(props.name) || store.studentByName(props.name))
+// 展示名优先用档案里的真实姓名：传入学号时也能显示姓名，而不是一串数字。
+const displayName = computed(() => student.value?.name || props.name)
 const resolvedPhoto = computed(() => props.photo || getStudentPhoto(student.value))
 const effGender = computed(() => props.gender || student.value?.gender || '')
 const subText = computed(() => {
@@ -53,9 +56,10 @@ const subText = computed(() => {
 })
 
 const initials = computed(() => {
-  if (!props.name) return '?'
+  const n = displayName.value || props.name
+  if (!n) return '?'
   // 头像只取姓氏首字，避免两字名时与旁边的姓名文本重复
-  return props.name.slice(0, 1)
+  return n.slice(0, 1)
 })
 
 /**

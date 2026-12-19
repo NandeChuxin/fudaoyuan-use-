@@ -1206,13 +1206,18 @@ function zongceRankOf(stu, term, scope) {
   return zongceRankAt(zongceRankMap.value, stu, term, scope)
 }
 
-/** 综测分项：只列有值的，避免一行空的"思想品德 —"。 */
+/** 综测分项：只列有值的，避免一行空的"思想品德 —"。优先官方三大类得分。 */
 function zongceFields(z) {
+  const category = [
+    ['基本素质', z.basicScore], ['学业学术', z.academicScore], ['实践能力', z.practiceScore]
+  ]
+  const hasCategory = category.some(([, v]) => v !== undefined && v !== null && v !== '')
   const dims = [
     ['思想品德', z.moral], ['学业水平', z.academic], ['体育健康', z.physical],
     ['美育素养', z.aesthetic], ['劳动实践', z.labor], ['创新实践', z.innovation]
   ]
-  return dims
+  const source = hasCategory ? category : dims
+  return source
     .filter(([, v]) => v !== undefined && v !== null && v !== '')
     .map(([label, value]) => ({ label, value }))
 }

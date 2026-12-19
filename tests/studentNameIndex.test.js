@@ -207,3 +207,40 @@ describe('classOf / genderOf / classList 收到 store 后行为与原各页面�
     expect(store.classList).toEqual(['A班', 'B班'])
   })
 })
+
+describe('studentByNo / studentByIdentity：学号与姓名双身份回查档案', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    globalThis.localStorage = {
+      getItem: () => null, setItem: () => {}, removeItem: () => {}, clear: () => {}
+    }
+  })
+  afterEach(() => { vi.restoreAllMocks() })
+
+  const stuFull = (id, name, no, cls, gender) => ({ id, name, studentNo: no, class: cls, gender })
+
+  it('按学号回查到学生', () => {
+    const store = useAppStore()
+    store.students = [stuFull('s1', '张三', '2024001', '计算机1班', '男')]
+    expect(store.studentByNo('2024001')?.name).toBe('张三')
+    expect(store.studentByNo('不存在的学号')).toBeNull()
+  })
+
+  it('studentByIdentity：先按姓名、再按学号，二者都能命中', () => {
+    const store = useAppStore()
+    store.students = [stuFull('s1', '张三', '2024001', '计算机1班', '男')]
+    expect(store.studentByIdentity('张三')?.id).toBe('s1')
+    expect(store.studentByIdentity('2024001')?.id).toBe('s1')
+    expect(store.studentByIdentity('') ).toBeNull()
+  })
+
+  it('studentByIdentity：姓名学号映射颠倒时也能回查到真实姓名（姓名列误填了学号）', () => {
+    const store = useAppStore()
+    store.students = [stuFull('s1', '张三', '2024001', '计算机1班', '男')]
+    // 传入的「身份」其实是学号，也能落到「张三」这个档案
+    const hit = store.studentByIdentity('2024001')
+    expect(hit?.name).toBe('张三')
+    expect(hit?.gender).toBe('男')
+  })
+})

@@ -21,6 +21,7 @@ import { mapRows } from '../../utils/importer'
 import { planRows } from '../../utils/importRows'
 import { splitNames, joinNames } from '../../utils/nameList'
 import { buildMaterialRecord, buildMaterialSheet, materialContentMatches } from '../../utils/materialImport'
+import { asScoreWide, parseScoreWide, examMetaFromFileName } from '../../utils/scoreWide'
 import { uid } from '../../utils/dates'
 
 const TARGET_KEYWORDS = {
@@ -36,7 +37,9 @@ const TARGET_KEYWORDS = {
   talks: ['谈话'],
   party: ['入党', '团员', '党团'],
   safety: ['安全检查'],
-  zongce: ['综测', '综合测评'],
+  zongce: ['综测', '综合测评', '素质测评', '综合素质', '测评', '德育', '智育'],
+  // 专业综测：文件名/内容含「专业」且命中的是综测列（或明写「专业综测」）。
+  majorZongce: ['专业综测', '专业综合测评', '综测全专业', '全专业综测'],
   graduate: ['毕业生'],
   alumni: ['校友', '往届']
 }
@@ -144,8 +147,11 @@ export function cleanName(value) {
 
 function isListSheet(sheet) {
   if (!sheet || !sheet.collection) return false
+  // 网格（课表）与回收名单（心理摸排）不是一行一记录的列表：前者没有班级/学期列、
+  // 后者带预填回收表，走它们自己的 shape。带 scope 但没有任何网格/名单声明的表
+  // （综测的「学期」这类**手动注入值**）仍是列表 —— 每一行仍是一条记录。
   if (typeof sheet.gridTemplate === 'function') return false
-  if (Array.isArray(sheet.scope) && sheet.scope.length) return false
+  if (sheet.roster || typeof sheet.isBlank === 'function') return false
   if (sheet.collection === 'timetable') return false
   return true
 }
@@ -238,20 +244,121 @@ export function detectImportTarget({ headers = [], fileName = '', userText = '',
       score,
       matchedCount,
       keyMatched,
-      keywordHit
+      keywordHit,
+      fields: [...matched]
     })
   }
   candidates.sort((a, b) => (b.score - a.score) || (b.keyMatched - a.keyMatched) || String(a.collection).localeCompare(String(b.collection)))
   if (!candidates.length) return { collection: '', label: '', ambiguous: false, candidates: [] }
-  const top = candidates[0]
+
+  // 学业成绩「宽表」（一行一个学生、多门课各占一列，表头「科目名[序号]」）：
+  // 科目列不命中任何字段，仅靠姓名/学号会让 scores 与 students 打成平手而判成
+  // 「选择导入模块」。这里优先用宽表形状判定：命中宽表即径直指向 scores，
+  // 不再让用户去「选择模块」或去对「科目/学期对应哪一列」。
+  // detectImportTarget 只拿到表头（没有数据行），asScoreWide 要求至少一行才认；
+  // 这里补一行占位，让它能按「身份列 + 若干科目列」的表头形状判定宽表。
+  const wideScore = asScoreWide({ headers: table.headers, rows: [Array((table.headers || []).length).fill('')], lines: [1] })
+  if (wideScore) {
+    const scoreSheet = DATA_SHEETS.scores
+    return {
+      collection: 'scores',
+      label: scoreSheet.label,
+      ambiguous: false,
+      majorZongce: false,
+      needsScoreType: false,
+      wideScore: true,
+      candidates: candidates.slice(0, 4).map(({ collection, label, score }) => ({ collection, label, score }))
+    }
+  }
+
+  let top = candidates[0]
   const second = candidates[1]
-  const ambiguous = !!second && (second.score >= top.score || top.score - second.score < 2)
+  let ambiguous = !!second && (second.score >= top.score || top.score - second.score < 2)
+
+  // ── 综测 vs 学业成绩的分辨 ──
+  // 病根：旧逻辑只要文件名/内容里带「专业」就把 top 强指成 majorZongce，导致
+  // 一张「专业成绩表」（专业 + 班级 + 科目 + 分数，是学业成绩）也被导进专业综测。
+  // 这里用**列本身**区分，不再信「专业」两个字：
+  //   · 学业成绩独有列：科目 / 考试 / 学分 / 平时分 / 期末分；
+  //   · 综测独有列：德育 / 智育 / 体育 / 美育 / 劳育 / 创新 / 等级 / 排名 / 三大类。
+  // 「总分 / 分数 / 满分 / 学期 / 专业 / 班级 / 姓名 / 学号」两边都可能有，不算判别。
+  const ACADEMIC_ONLY = ['subject', 'examName', 'credit', 'usualScore', 'finalScore', 'courseCode']
+  const ZONGCE_ONLY = [
+    'moral', 'physical', 'aesthetic', 'labor', 'innovation',
+    'grade', 'rank', 'basicScore', 'academicScore', 'practiceScore',
+    'weightedAvg', 'academicResearch', 'practiceRaw'
+  ]
+  const fieldsOf = (collections) => {
+    const set = new Set()
+    for (const c of candidates) if (collections.includes(c.collection)) for (const f of c.fields) set.add(f)
+    return set
+  }
+  const academicFields = fieldsOf(['scores', 'majorScores'])
+  const zongceFields = fieldsOf(['zongce', 'majorZongce'])
+  const academicOnly = ACADEMIC_ONLY.some((f) => academicFields.has(f))
+  const zongceOnly = ZONGCE_ONLY.some((f) => zongceFields.has(f))
+  // 综测一族的关键词（不含会被「成绩」撞车的词）：测评/综测/德育/智育…
+  // 「综合素质测评单」这类列里没有德育/智育、只靠「测评」字样也能认出是综测。
+  const zongceKeyword = /综测|综合测评|素质测评|综合素质|测评|德育|智育/.test(text)
+  // 「专业/班级」跨班形状：文件名/说明里写「专业」，或表里有「班级」列。
+  // 注意：单独的「专业」列（学生档案里的 major 属性）不算跨班，
+  // 否则「综合素质测评单」这种单人表格也会被误判成专业综测。
+  const crossClass = text.includes('专业')
+    || academicFields.has('className') || zongceFields.has('className')
+  // 是否有「分数值」列（分数/总分/合计…）。没有分数值的表（如学生名单里只有
+  // 学号/姓名/性别/班级）根本不是成绩表，不该触发「综测还是学业」的确认。
+  const hasScoreValue = academicFields.has('score')
+    || academicFields.has('fullScore')
+    || zongceFields.has('total')
+
+  // 「专业/班级成绩表」：**不自动判断成绩类型**，一律要求用户先明确选「综测成绩」还是
+  // 「学业成绩」，选完再按所选类型导入。即使列名能分辨（德育=综测、科目=学业），也
+  // 不替用户拍板 —— 这是「专业成绩表被误导入专业综测」事故的根治做法。
+  const needsScoreType = crossClass && hasScoreValue
+  if (needsScoreType) {
+    return {
+      collection: '',
+      label: '',
+      ambiguous: true,
+      majorZongce: false,
+      needsScoreType: true,
+      candidates: candidates.slice(0, 4).map(({ collection, label, score }) => ({ collection, label, score }))
+    }
+  }
+
+  // 非专业/班级成绩表（单班成绩、综测、学生名单…）仍走自动判断：
+  // 综测独有列/关键词命中、没有学业独有列时指向综测。
+  const isMajorZongce = (zongceOnly || zongceKeyword) && !academicOnly && crossClass
+  if (isMajorZongce) {
+    top = candidates.find((c) => c.collection === 'majorZongce')
+      || candidates.find((c) => c.collection === 'zongce')
+      || top
+    ambiguous = false
+  }
+
   return {
     collection: ambiguous ? '' : top.collection,
     label: ambiguous ? '' : top.label,
     ambiguous,
+    majorZongce: !!isMajorZongce,
+    needsScoreType: false,
     candidates: candidates.slice(0, 4).map(({ collection, label, score }) => ({ collection, label, score }))
   }
+}
+
+/**
+ * 所有「可作为 AI 文件导入目标」的业务模块清单（一行一条记录的列表表）。
+ *
+ * 识别不出唯一模块时，AI 不再静默存进「上传材料」，而是把这个清单列给用户
+ * 单选（见 service.js 的 targetSelectionQuestion）：表格必须进一个业务模块。
+ * 这里排除 materials（材料是兜底、不是业务模块）与课表/心理摸排这类非列表表
+ * （isListSheet 已把网格/回收名单挡住）。
+ */
+export function aiImportTargets() {
+  return Object.values(DATA_SHEETS)
+    .filter((s) => isListSheet(s) && s.collection !== 'materials')
+    .map((s) => ({ collection: s.collection, label: s.label || s.collection }))
+    .sort((a, b) => String(a.label).localeCompare(String(b.label), 'zh-Hans-CN'))
 }
 
 function emptyStats(totalRows = 0) {
@@ -785,12 +892,27 @@ function buildGenericPlan({ sheet, table, fileName, overrides, students, existin
   const mappedInfo = mapColumns(sheet, table, settings, overrides)
   const columnOptions = columnOptionList(table, mappedInfo.columns)
   const mappedFields = new Set(mappedInfo.columns.map((c) => c.field).filter(Boolean))
+  // 需要用户在「对列」这一步补认的关键列 = 记录身份（sheet.key）+ 模板里真正
+  // 必填的列。挂学生身上的表（成绩/综测…）里「学号」是模板下载提示、不是硬门槛：
+  // prepareRow 能只靠姓名反查学生名单认人（唯一命中即认），所以没有学号列的文件
+  // 不该被「学号对应哪一列」卡死 —— 否则只写了姓名+学期+总分的综测表永远导不进去，
+  // 成绩页一个都看不到（正是「智能体导入的综测看不到」的病根）。
   const requiredFields = [...new Set([
     ...(sheet.key || []),
-    ...((sheet.template || []).filter((f) => f && f.required).map((f) => f.key))
+    ...((sheet.template || []).filter((f) => f && f.required).map((f) => f.key)
+      .filter((key) => !(sheet.student && key === 'studentNo')))
   ])]
+  // 声明里 scope 的字段（综测的「学期」）是**手动填写的值**，不是文件里的一列：
+  // 有 scope 声明的字段从「要认哪一列」的 requiredFields 里拿掉，改成一项文本问题，
+  // 稍后统一注进每一行。
+  const scopeKeys = new Set((sheet.scope || []).map((f) => f.key))
   const questions = []
   for (const field of requiredFields) {
+    if (scopeKeys.has(field)) {
+      // 文件里恰好也写了这列就照用文件值（后面注入时仍会以用户填写优先）
+      if (mappedFields.has(field)) continue
+      continue
+    }
     if (mappedFields.has(field)) continue
     if (!field) continue
     const already = (overrides && overrides.columns && overrides.columns[field] != null)
@@ -803,6 +925,26 @@ function buildGenericPlan({ sheet, table, fileName, overrides, students, existin
       value: already
     })
   }
+  // scope 字段（学期）作为手动**选择**项：选项来自声明里的 `options`（官方写法的学期），
+  // 与导入对话框同一份来源；没选就问一句，选过就用 overrides.scopeValues 里的值，不再重复问。
+  for (const scopeField of sheet.scope || []) {
+    if (mappedFields.has(scopeField.key)) continue
+    // 优先用户已选的值（overrides.scopeValues），否则回落到声明的默认值（设置里的当前学期）。
+    const current = (overrides && overrides.scopeValues && overrides.scopeValues[scopeField.key])
+      || (typeof scopeField.default === 'function' ? String(scopeField.default(storeContext || {}) || '') : '')
+    if (current) continue
+    const options = typeof scopeField.options === 'function'
+      ? (scopeField.options(storeContext || {}) || []).map((/** @type {any} */ v) => ({ value: String(v), label: String(v) }))
+      : []
+    questions.push({
+      key: `scope:${scopeField.key}`,
+      label: scopeField.label ? `请选择本次导入的「${scopeField.label}」` : `请选择「${scopeField.key}」`,
+      type: options.length ? 'select' : 'text',
+      options: options.length ? options : undefined,
+      placeholder: String((scopeField && scopeField.example) ?? ''),
+      value: String(current)
+    })
+  }
   if (questions.length) {
     const totalRows = (table.rows || []).length
     const summary = `已读取《${fileName}》共 ${totalRows} 行，识别为「${sheet.label}」，识别到 ${recognizedText(mappedInfo.columns)}。`
@@ -811,9 +953,22 @@ function buildGenericPlan({ sheet, table, fileName, overrides, students, existin
   }
 
   const mapped = mapRows(mappedInfo.fields, table)
+  // 把手动填写的 scope 值注入每一行（综测的「学期」）：用户选的值优先，其次回落声明的
+  // 默认值（设置里的当前学期），最后才看文件里自己写的列。文件里已写且与所选不一致时以
+  // 所选为准 —— 用户明确说了这学期就是哪学期，不让文件里的错值写进正式数据。
+  const scopeValues = (overrides && overrides.scopeValues) || {}
+  const injectedRows = mapped.rows.map((row) => {
+    const next = { ...row }
+    for (const scopeField of sheet.scope || []) {
+      const v = scopeValues[scopeField.key]
+        || (typeof scopeField.default === 'function' ? String(scopeField.default(storeContext || {}) || '') : '')
+      if (v) next[scopeField.key] = v
+    }
+    return next
+  })
   const skippedRows = []
   const prepareErrors = []
-  let preparedRows = mapped.rows.map((row, i) => ({ ...row, __line: mapped.lines[i] }))
+  let preparedRows = injectedRows.map((row, i) => ({ ...row, __line: mapped.lines[i] }))
   if (typeof sheet.prepare === 'function') {
     const prepared = sheet.prepare(preparedRows, { store: storeContext || {} })
     if (prepared && Array.isArray(prepared.newCourses) && prepared.newCourses.length) {
@@ -974,6 +1129,42 @@ export function buildImportPlan(input) {
   }
   if (sheet.collection === 'dorm') {
     return buildDormPlan({ sheet, table: safeTable, fileName, overrides, students, existingRecords, settings })
+  }
+  // 学业成绩的「宽表」形状（一行一个学生、多门课各占一列）：科目名是动态的、
+  // 每学期不同，不能问「科目对应哪一列」。这里复用 ImportDialog 同一套宽表识别与
+  // 转置（utils/scoreWide.js），把宽表转成长表后再走通用长表计划，科目自动从
+  // 表头里取、学期从文件名/下拉里注入，不产生「科目/学期对应哪一列」的追问。
+  if (sheet.wideShape) {
+    const wide = asScoreWide(safeTable)
+    if (wide) {
+      const meta = examMetaFromFileName(fileName)
+      // 考试名称必填（成绩身份 = 谁 + 科目 + 考试名称）：先从文件名取，取不到兜底「期末成绩」，
+      // 不再追问「考试名称对应哪一列」。
+      const examName = meta.examName || '期末成绩'
+      // 学期走 scope 下拉（不写进表头、不追问「学期对应哪一列」）：文件名认得出来就作为默认值，
+      // 认不出就让用户在下拉里选，选之前不注入。
+      const termDefault = meta.term || (overrides && overrides.scopeValues && overrides.scopeValues.term || '')
+      const { rows, lines, errors } = parseScoreWide(wide, { examName, term: '' })
+      if (rows.length) {
+        return buildGenericPlan({
+          sheet,
+          table: {
+            headers: ['姓名', '学号', '科目', '分数', '考试'],
+            rows: rows.map(r => [r.studentName, r.studentNo, r.subject, r.score, examName]),
+            lines
+          },
+          fileName,
+          overrides: { ...(overrides || {}), scopeValues: { ...((overrides && overrides.scopeValues) || {}), term: termDefault } },
+          students, existingRecords, settings, storeContext
+        })
+      }
+      // 转置后没有数据行：把空表/全空成绩的情况如实交代，不硬编一条计划。
+      return invalidPlan({
+        collection, sheet, fileName, totalRows: safeTable.rows.length,
+        summary: `《${fileName}》识别为「${sheet.label}」宽表，但没有可导入的成绩数据（可能所有科目列都为空）。`,
+        skippedRows: (errors || []).map((e) => ({ line: e.line, reason: e.reason }))
+      })
+    }
   }
   return buildGenericPlan({ sheet, table: safeTable, fileName, overrides, students, existingRecords, settings, storeContext })
 }

@@ -161,3 +161,18 @@ export function describeSuggestions (/** @type {any} */ item) {
   if (!list.length) return String((item && item.header) || '')
   return String(item.header || '') + '（大概是「' + list[0].label + '」？）'
 }
+
+/**
+ * 根据一个样例值推断这列大概是哪类数据（「确认未识别列」弹窗里的「推断类型」一栏）。
+ * 只做展示，不参与任何字段映射或校验 —— 猜错也只是弹窗里的一个提示文字。
+ * @param {any} sample 该列前几行里取到的第一个非空值
+ * @returns {'未知'|'日期'|'数字'|'开关'|'文本'}
+ */
+export function inferCellType (/** @type {any} */ sample) {
+  const s = String(sample == null ? '' : sample).trim()
+  if (!s) return '未知'
+  if (/^\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}/.test(s)) return '日期'
+  if (/^-?\d+(\.\d+)?$/.test(s)) return '数字'
+  if (/^(是|否|有|无|true|false|yes|no)$/i.test(s)) return '开关'
+  return '文本'
+}

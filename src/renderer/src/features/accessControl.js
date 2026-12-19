@@ -33,6 +33,8 @@ export const ACCESS_MATRIX = Object.freeze({
   help: ['counselor', 'cadre', 'student'],
   // 综测：所有人可传本人材料（见 canWriteRecords 的本人限定）
   'zongce-mine': ['counselor', 'cadre', 'student'],
+  // 综测申报（三：学生自主申报）：学生可申报本人；班长/团支书初审；辅导员复核/公示/归档。
+  'zongce-declare': ['counselor', 'cadre:班长', 'cadre:团支书', 'student'],
   // 班级公告（B2-1）：学生只读「已发布 + 全班公开」的条目
   announcements: ['counselor', 'cadre', 'student'],
   // 任务收集（B2-2）：学生只提交/撤回本人任务；创建与汇总限班干部/辅导员
@@ -41,8 +43,9 @@ export const ACCESS_MATRIX = Object.freeze({
   applications: ['counselor', 'cadre', 'student'],
 
   // ── 按职务放行 ────────────────────────────────────────────
-  // 成绩（全班成绩）：学习委员（2026-12-17 B0-D1 确认，班长/团支书不再默认可见）
-  scores: ['counselor', 'cadre:学习委员'],
+  // 成绩（全班成绩）：班长 / 团支书（2026-12 AI 权限模型确认；成绩一般由班长或团支书导入，
+  // 学习委员不再默认拥有成绩查看/导入能力）。
+  scores: ['counselor', 'cadre:班长', 'cadre:团支书'],
   // 心理摸排：只给心理委员和辅导员（2026-12-17 B0-D1 确认，班长不再可见）
   psych: ['counselor', 'cadre:心理委员'],
   // 宿舍管理 / 查寝评比：生活委员
@@ -157,7 +160,7 @@ export function canWriteRecords(input = {}) {
   const role = viewerRole()
   if (role === 'counselor' || role === 'cadre') return true
   if (role === 'student') {
-    return ['zongce', 'taskSubmissions', 'applications', 'applicationSteps'].includes(String(input?.collection || ''))
+    return ['zongce', 'zongceDeclarations', 'zongce.declaration', 'taskSubmissions', 'applications', 'applicationSteps'].includes(String(input?.collection || ''))
   }
   return false
 }
@@ -237,5 +240,10 @@ export const COLLECTION_TO_MODULE = Object.freeze({
   reviewRounds: 'reviews',
   workSummaries: 'docs',
   attachments: 'docs',
-  majorScores: 'scores'
+  majorScores: 'scores',
+  majorZongce: 'scores',
+  // 综测申报三张集合：写权限归属「综测申报」域；学生仅能写本人（canWrite 二次校验）
+  zongcePeriods: 'zongce-declare',
+  zongceConfigs: 'zongce-declare',
+  zongceDeclarations: 'zongce-declare'
 })
