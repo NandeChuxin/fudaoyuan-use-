@@ -14,7 +14,7 @@
  * 用法：npm run ai:recognition:eval [-- --json]
  */
 import { fieldCandidates } from '../src/renderer/src/ai/recognition/fieldSemantics.js'
-import { suggestFieldSemantics, validateSemanticOutput } from '../src/renderer/src/ai/recognition/localModelAdapter.js'
+import { suggestFieldSemantics } from '../src/renderer/src/ai/recognition/localModelAdapter.js'
 import { detectTableClasses, classRangeDecision } from '../src/renderer/src/ai/import/classRange.js'
 
 // ── 1) 字段语义命中率（规则层，无模型） ────────────────────────────
