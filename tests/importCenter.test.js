@@ -1,12 +1,17 @@
-﻿import { describe, it, expect } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { DATA_SHEETS } from '../src/renderer/src/utils/dataSheets.js'
 
 const read = (p) => readFileSync(new URL(`../src/renderer/src/${p}`, import.meta.url), 'utf8')
 
 describe('批量导入中心接线', () => {
-  it('29 个集合都由 DATA_SHEETS 生成，不写死数量', () => {
-    expect(Object.values(DATA_SHEETS)).toHaveLength(29)
+  it('集合都由 DATA_SHEETS 生成，不写死数量', () => {
+    // 关键集合必须在（防止被误删），但不锁死精确数量，新增集合不应让本测试失败。
+    const ids = Object.values(DATA_SHEETS).map((s) => s.collection)
+    expect(ids.length).toBeGreaterThanOrEqual(29)
+    for (const key of ['students', 'scores', 'timetable', 'zongce', 'majorZongce', 'dorm', 'tasks', 'leave', 'psych']) {
+      expect(ids).toContain(key)
+    }
     const view = read('views/ImportCenter.vue')
     expect(view).toContain('Object.values(DATA_SHEETS)')
     expect(view).toContain('<ImportDialog')

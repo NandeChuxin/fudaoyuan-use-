@@ -97,3 +97,41 @@ export function xlsxBufferToTable(XLSX, buffer) {
   const result = matrixToTable(matrix, { lineOffset })
   return { headers: result.headers, rows: result.rows, lines: result.lines, headerLine: result.headerLine }
 }
+/**
+ * Excel 文件 → SheetInput[]（含合并单元格与隐藏标记，供文件画像使用）。
+ *
+ * 与 xlsxBufferToMatrices 的差异：额外带出 !merges 与 sheet 的 hidden 标记，
+ * 画像层据此回填大类表头；不改变既有函数的返回形状与行为。
+ *
+ * @param {any} XLSX SheetJS 模块
+ * @param {ArrayBuffer} buffer
+ * @returns {Array<{name:string, index:number, hidden:boolean, matrix:any[][], lines:number[], merges:Array<any>}>}
+ */
+export function xlsxBufferToSheetInputs(XLSX, buffer) {
+  const workbook = XLSX.read(buffer, { type: 'array', cellDates: true })
+  /** @type {Array<{name:string, index:number, hidden:boolean, matrix:any[][], lines:number[], merges:any[]}>} */
+  const out = []
+  const wbSheets = (workbook.Workbook && workbook.Workbook.Sheets) || {}
+  workbook.SheetNames.forEach((/** @type {any} */ sheetName, /** @type {number} */ index) => {
+    const sheet = workbook.Sheets[sheetName]
+    if (!sheet) return
+    const range = XLSX.utils.decode_range(sheet['!ref'] || 'A1')
+    const data = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: '', blankrows: true })
+    const matrix = data.map((/** @type {any} */ row) =>
+      (Array.isArray(row) ? row : []).map(xlsxCellValue)
+    )
+    const merges = Array.isArray(sheet['!merges']) ? sheet['!merges'] : []
+    const lines = matrix.map((/** @type {any} */ _, /** @type {number} */ i) => range.s.r + i + 1)
+    const meta = wbSheets[sheetName] || {}
+    out.push({
+      name: String(sheetName),
+      index,
+      hidden: meta.Hidden === 1 || meta.Hidden === true || meta.Hidden === '1',
+      matrix,
+      lines,
+      merges
+    })
+  })
+  return out
+}
+

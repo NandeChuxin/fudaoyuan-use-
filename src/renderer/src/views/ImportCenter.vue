@@ -14,6 +14,7 @@
         </p>
       </div>
       <div class="header-actions">
+        <el-button type="primary" plain @click="recognitionOpen = true">智能识别导入</el-button>
         <el-button type="primary" plain @click="classPackageDialog?.open()">导入班级交接包</el-button>
         <el-button @click="router.push('/home')">返回工作台</el-button>
       </div>
@@ -145,6 +146,7 @@
     <ClassPackageImportDialog ref="classPackageDialog" />
     <MaterialImportDialog v-model="materialOpen" @done="onMaterialImported" />
     <MaterialViewerDialog v-model="materialViewerOpen" :material="viewingMaterial" />
+    <RecognitionImportDialog v-model="recognitionOpen" @done="onRecognitionImported" />
   </div>
 </template>
 
@@ -160,6 +162,7 @@ import ImportDialog from '../components/import/ImportDialog.vue'
 import ClassPackageImportDialog from '../components/import/ClassPackageImportDialog.vue'
 import MaterialImportDialog from '../components/import/MaterialImportDialog.vue'
 import MaterialViewerDialog from '../components/import/MaterialViewerDialog.vue'
+import RecognitionImportDialog from '../components/import/RecognitionImportDialog.vue'
 
 defineOptions({ name: 'ImportCenter' })
 
@@ -218,6 +221,7 @@ const activeCollection = ref('')
 const materialOpen = ref(false)
 const materialViewerOpen = ref(false)
 const viewingMaterial = ref(null)
+const recognitionOpen = ref(false)
 const classPackageDialog = ref(null)
 const query = ref('')
 const category = ref('all')
@@ -316,6 +320,10 @@ function openImport(collection) {
 
 function onMaterialImported() {
   ElMessage.success('材料已按上传内容原样保存')
+}
+
+function onRecognitionImported() {
+  ElMessage.success('已完成本地识别导入')
 }
 
 function viewMaterial(material) {

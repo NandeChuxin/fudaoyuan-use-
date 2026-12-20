@@ -62,13 +62,23 @@ export function useCadreWorkspace(store) {
       studentNo: String(profile && profile.studentNo || '').trim(),
       position: String(profile && profile.position || '').trim()
     }
+    // 阶段 1：若本机已导入辅导员下发的授权包，且该账号带稳定 classId，则工作区直接对齐这份
+    // classId，避免班长/副班长各生成一个随机编号导致永远对不上号（AGENTS §5 单班绑定一致性）。
+    let adoptedClassId = String(classId || '').trim()
+    if (!adoptedClassId && profileValue.studentNo) {
+      const accounts = Array.isArray(store.settings?.cadreAccounts?.accounts)
+        ? store.settings.cadreAccounts.accounts
+        : []
+      const mine = accounts.find((/** @type {any} */ item) => String(item.studentNo || '') === profileValue.studentNo)
+      adoptedClassId = String(mine?.classId || '').trim()
+    }
     // nodeRole 是协同节点的唯一事实源；isMonitor 仅作旧同步报文兼容的派生值。
     const role = nodeRole === 'main' || nodeRole === 'secondary'
       ? nodeRole
       : (isMonitor === true ? 'main' : '')
     const workspaceValue = {
-      // D-1：加入已有班级时采用中枢返回的 classId；自建班级才随机生成。
-      classId: String(classId || '').trim() || newClassId(),
+      // D-1：加入已有班级时采用中枢返回的 classId；否则优先已下发账号的稳定 classId，再才随机生成。
+      classId: adoptedClassId || newClassId(),
       name: className,
       source: source === 'demo' ? 'demo' : 'real',
       isMonitor: role === 'main',
@@ -155,6 +165,24 @@ export function useCadreWorkspace(store) {
     return { ok: true }
   }
 
+  /**
+   * 从辅导员下发的授权包里把「学院 + 导员姓名」落到工作区（阶段 1，随授权包下发）。
+   * 只写非空值；导入时调用，登录后顶栏/身份确认即可展示「班级 · 导员 · 学院 · 职务」。
+   * @param {{college?:string, counselorName?:string}} ctx
+   */
+  function applyClassContext(ctx = {}) {
+    const current = workspace.value
+    if (!current) return { ok: false, reason: '尚未创建班级工作区' }
+    const patch = {}
+    const college = String(ctx.college || '').trim().slice(0, 40)
+    const counselor = String(ctx.counselorName || '').trim().slice(0, 40)
+    if (college) patch.college = college
+    if (counselor) patch.counselorName = counselor
+    if (!Object.keys(patch).length) return { ok: true, unchanged: true }
+    write({ ...current, ...patch })
+    return { ok: true, patch }
+  }
+
   /** 设置班内协同节点：主节点 / 副节点 / 不填。 */
   /** @param {'main'|'secondary'|''} role */
   function setNodeRole(role) {
@@ -216,6 +244,7 @@ export function useCadreWorkspace(store) {
     setNodeRole,
     setMonitor,
     setProfile,
-    setCollege
+    setCollege,
+    applyClassContext
   }
 }

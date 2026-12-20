@@ -153,6 +153,7 @@
   "src/renderer/src/ai-core/writeDrafts.js",
   "src/renderer/src/ai-core/writeOps.js",
   "src/renderer/src/ai-core/writeTools.js",
+  "src/renderer/src/ai/recognition/index.js",
   "src/renderer/src/ai/session/answerActions.js",
   "src/renderer/src/ai/session/authorRewrite.js",
   "src/renderer/src/ai/session/casual.js",

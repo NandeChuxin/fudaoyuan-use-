@@ -1,6 +1,8 @@
 // @ts-check
 import { reactive } from 'vue'
 import { readTable } from '../../utils/importer'
+import { buildRecognitionReport } from '../recognition/report'
+import { llmGenerate } from '../../utils/llmClient'
 import { useAppStore } from '../../stores/appStore'
 import {
   createImportProposal, refineImportProposal, confirmImportProposal,
@@ -52,7 +54,9 @@ function toCardProp(id, draft) {
       message: String(w.message || '')
     })),
     logId: '',
-    result: null
+    result: null,
+    engine: draft.recognition ? String(draft.recognition.engine || 'rule') : '',
+    recognition: draft.recognition || null
   }
 }
 
@@ -172,11 +176,26 @@ export async function uploadImportFile(file, opts = {}) {
       return { ok: false, reason: text }
     }
 
+    // 本地识别报告：复用同一份文件做画像/目标/字段识别（含本地模型语义建议），
+    // 失败或降级都返回可用的 rule 引擎报告；识别结果只预填，不写库。
+    let recognition = null
+    try {
+      recognition = await buildRecognitionReport(file, {
+        userText: note,
+        collection: String(opts.collection || ''),
+        runModel: async (prompt) => llmGenerate(prompt, { mode: 'structured', noThink: true })
+      })
+      if (!recognition || recognition.ok === false) recognition = null
+    } catch (_) {
+      recognition = null
+    }
+
     const { id, draft } = createImportProposal({
       table,
       fileName,
       userText: note,
-      collection: String(opts.collection || '')
+      collection: String(opts.collection || ''),
+      recognition
     })
     const prop = toCardProp(id, draft)
     const msg = pushAssistant({ text: draft.summary, fileImport: prop, question: prompt })

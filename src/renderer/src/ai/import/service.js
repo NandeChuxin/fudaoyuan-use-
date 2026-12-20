@@ -580,6 +580,14 @@ function computeEntryDraft(entry) {
   const totalRows = (table.rows || []).length
 
   let collection = entry.collection
+  if (!collection && entry.recognition && entry.recognition.target) {
+    // 本地识别报告已给出「唯一高置信」推荐：预填目标模块，后续仍走权限/映射校验。
+    const rec = entry.recognition.target
+    if (rec.recommended && !rec.needsChoice) {
+      collection = String(rec.recommended)
+      entry.collection = collection
+    }
+  }
   if (!collection) {
     const detected = detectImportTarget({
       headers: table.headers,
@@ -667,14 +675,25 @@ function computeEntryDraft(entry) {
     draft.summary += ' 当前为浏览器预览模式，无法创建导入前恢复点；正式使用请用桌面版。'
     draft.browserNoRecovery = true
   }
+  // 本地识别报告随结果下发（engine / 目标依据 / 逐列映射候选），仅供界面展示，不改变导入语义。
+  if (entry.recognition) {
+    draft.recognition = {
+      engine: String(entry.recognition.engine || 'rule'),
+      target: entry.recognition.target || null,
+      mapping: entry.recognition.mapping || [],
+      anomalies: entry.recognition.anomalies || null
+    }
+  }
   return draft
 }
 
 /**
  * 建一个待确认的导入提案（只解析与预演，不写库）。
- * @param {{ table: any, fileName: string, userText?: string, collection?: string }} input
+ * @param {{ table: any, fileName: string, userText?: string, collection?: string, content?: any, recognition?: any }} input
+ *   recognition：可选，为本地模型识别报告（ai/recognition/report.js 的产物）。
+ *   传入时用于预填目标模块并给界面展示识别依据；不传时行为与之前完全一致。
  */
-export function createImportProposal({ table, fileName = '未命名文件', userText = '', collection = '', content = {} }) {
+export function createImportProposal({ table, fileName = '未命名文件', userText = '', collection = '', content = {}, recognition = null }) {
   const id = nextImportId()
   const entry = {
     id,
@@ -684,6 +703,7 @@ export function createImportProposal({ table, fileName = '未命名文件', user
     content: content && typeof content === 'object' ? { ...content } : {},
     fileName: String(fileName || '未命名文件'),
     userText: String(userText || ''),
+    recognition: recognition && typeof recognition === 'object' ? recognition : null,
     overrides: { columns: {}, defaultBuilding: '', memberNone: false },
     createdAt: Date.now()
   }

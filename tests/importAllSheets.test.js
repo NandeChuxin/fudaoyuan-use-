@@ -1,13 +1,13 @@
-﻿import { describe, it, expect } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { DATA_SHEETS, buildTemplate, sheetAliases } from '../src/renderer/src/utils/dataSheets.js'
 import { parseCsvTable, mapTable } from '../src/renderer/src/utils/importer.js'
 import { asScheduleGrid, parseScheduleGrid } from '../src/renderer/src/utils/scheduleGrid.js'
 
 const SHEETS = Object.values(DATA_SHEETS)
 
-describe('29 类导入的模板往返契约', () => {
-  it('29 类都有可下发的模板，并且能被自己的解析器读回', () => {
-    expect(SHEETS).toHaveLength(29)
+describe('各类导入的模板往返契约', () => {
+  it('各类都有可下发的模板，并且能被自己的解析器读回', () => {
+    expect(SHEETS.length).toBeGreaterThanOrEqual(29)
     const seen = []
     for (const sheet of SHEETS) {
       const csv = buildTemplate(sheet)
@@ -27,6 +27,6 @@ describe('29 类导入的模板往返契约', () => {
       }
       seen.push(sheet.collection)
     }
-    expect(new Set(seen).size).toBe(29)
+    expect(new Set(seen).size).toBe(SHEETS.length)
   })
 })
