@@ -418,34 +418,58 @@ function tryMajorZongceWide(entry, store, table) {
   // Step match：列已由 asMajorZongceWide 识别（idCols 含学号/姓名），这里逐条匹配名单
   if (mjz.step === 'match' && !mjz.matchPassed) {
     const { matched, unmatched, ambiguous } = matchMajorZongceRows(wide, store.students || [])
+    // 过滤已处理的同名行（用户已选候选或已跳过），避免重复问。
+    const handled = new Set([
+      ...Object.keys(mjz.resolved || {}),
+      ...(Array.isArray(mjz.skipLines) ? mjz.skipLines : []).map((/** @type {any} */ l) => String(l))
+    ])
+    const pendingAmbiguous = ambiguous.filter((a) => !handled.has(String(a.line)))
     const total = matched.length + unmatched.length + ambiguous.length
-    // 有未匹配或不唯一 → 列出来让用户确认
-    if (unmatched.length || ambiguous.length) {
-      // 记下这些行号：用户确认「继续导入」后它们必须真被跳过（不能错误导入）。
-      mjz.pendingSkipLines = [...unmatched, ...ambiguous].map((r) => r.line)
+    // 有未匹配或同名不唯一 → 列出来让用户确认；同名行可逐行选候选或跳过（需求三.2）。
+    if (unmatched.length || pendingAmbiguous.length) {
+      // 未匹配行始终跳过；同名行由下方逐行候选选择决定（resolve 或 skip）。
+      mjz.pendingSkipLines = unmatched.map((r) => r.line)
+      const questions = []
+      if (unmatched.length) {
+        questions.push({
+          key: 'mjz:matchConfirm',
+          label: '未匹配的记录如何处理？',
+          type: 'select',
+          options: [
+            { value: 'continue', label: `继续导入（跳过未匹配 ${unmatched.length} 条）` },
+            { value: 'abort', label: '先不导入，我去核对名单' }
+          ],
+          value: ''
+        })
+      }
+      // 同名行：逐行选候选（同学号对应到人）或跳过。
+      for (const a of pendingAmbiguous) {
+        questions.push({
+          key: `mjz:candidate:${a.line}`,
+          label: `第 ${a.line} 行「${a.studentName}」同名，选择对应学生`,
+          type: 'select',
+          options: [
+            ...(a.candidates || []).map((/** @type {any} */ c) => ({
+              value: c.studentNo || c.name,
+              label: c.studentNo ? `${c.name}（${c.studentNo}${c.className ? '·' + c.className : ''}）` : c.name
+            })),
+            { value: '__skip__', label: '跳过这一行' }
+          ],
+          value: ''
+        })
+      }
       return {
         kind: 'questions',
         collection: 'majorZongce',
         label: '专业综测成绩',
         title: '确认学生匹配',
         fileName: entry.fileName,
-        summary: `已识别出学号/姓名并按名单逐条匹配：唯一匹配 ${matched.length} 条，未匹配 ${unmatched.length} 条，同名不唯一 ${ambiguous.length} 条。\n请确认是否仍继续导入（未匹配/不唯一的记录会被跳过并汇总报告）。`,
+        summary: `已识别出学号/姓名并按名单逐条匹配：唯一匹配 ${matched.length} 条，未匹配 ${unmatched.length} 条，同名不唯一 ${ambiguous.length} 条。\n请逐行确认同名记录对应哪位学生（或跳过）；未匹配记录会跳过并汇总报告。`,
         stats: emptyImportStats(total),
-        questions: [
-          {
-            key: 'mjz:matchConfirm',
-            label: '未匹配/不唯一的记录如何处理？',
-            type: 'select',
-            options: [
-              { value: 'continue', label: `继续导入（跳过未匹配/不唯一 ${unmatched.length + ambiguous.length} 条）` },
-              { value: 'abort', label: '先不导入，我去核对名单' }
-            ],
-            value: ''
-          }
-        ],
+        questions,
         skippedRows: [
           ...unmatched.map((r) => ({ line: r.line, reason: `学号 ${r.studentNo || '—'} / 姓名 ${r.studentName || '—'} 在名单里没找到，或班级不在名单里` })),
-          ...ambiguous.map((r) => ({ line: r.line, reason: `姓名「${r.studentName}」在名单里有多个同名，请用学号区分` }))
+          ...pendingAmbiguous.map((r) => ({ line: r.line, reason: `姓名「${r.studentName}」在名单里有多个同名，请在下方选择对应学生或跳过` }))
         ],
         failures: [],
         warnings: [],
@@ -501,6 +525,16 @@ function tryMajorZongceWide(entry, store, table) {
   // 按 range 过滤要拆的列：semester 只拆学期列（自动算学年），year 只保留汇总列（落学年记录）。
   const rangeWide = filterMajorZongceRange(wide, mjz.range)
   const parsedAll = parseMajorZongceWide(rangeWide, { startYear: mjz.startYear })
+  // 需求三：同名待确认的逐行候选——把用户选中的学号/班级注入对应行（再算学年/拆表）。
+  if (mjz.resolved && Object.keys(mjz.resolved).length) {
+    parsedAll.rows = parsedAll.rows.map((/** @type {any} */ row, /** @type {number} */ i) => {
+      const line = parsedAll.lines[i]
+      const studentNo = mjz.resolved[String(line)]
+      if (!studentNo) return row
+      const student = (store.students || []).find((/** @type {any} */ s) => String(s.studentNo) === String(studentNo))
+      return { ...row, studentNo, className: (student && student.class) || row.className }
+    })
+  }
   // 学年综合成绩：有学期列时由两个学期自动平均（semester 模式）；只有汇总列（year 模式）时
   // 上面已经直接产出了「{学年}」记录，这里不会再算一遍（termType==='学年' 的行被跳过）。
   const yearRows = computeMajorZongceYear(parsedAll.rows, mjz.startYear)
@@ -599,7 +633,14 @@ function matchMajorZongceRows(wide, students) {
     })
     if (rowNo && byNo.has(rowNo)) { matched.push({ line, studentNo: rowNo, studentName: byNo.get(rowNo).name }); return }
     if (rowName && (nameCount.get(rowName) || 0) === 1) { matched.push({ line, studentNo: rowNo, studentName: rowName }); return }
-    if (rowName && (nameCount.get(rowName) || 0) > 1) { ambiguous.push({ line, studentNo: rowNo, studentName: rowName }); return }
+    if (rowName && (nameCount.get(rowName) || 0) > 1) {
+      // 同名多人：给出候选（同学号/同班/同姓名），让用户在确认卡逐行选或跳过。
+      const candidates = (students || [])
+        .filter((s) => String(s.name || '').trim() === rowName)
+        .map((s) => ({ studentNo: String(s.studentNo || ''), name: String(s.name || ''), className: String(s.class || '') }))
+      ambiguous.push({ line, studentNo: rowNo, studentName: rowName, candidates })
+      return
+    }
     unmatched.push({ line, studentNo: rowNo, studentName: rowName })
   })
   return { matched, unmatched, ambiguous }
@@ -854,6 +895,21 @@ export function refineImportProposal(id, answers = []) {
       entry.mjz.step = 'term'
       // 确认继续：把未匹配/不唯一的行号固化为「本次跳过」，落库时真正过滤掉。
       entry.mjz.skipLines = Array.isArray(entry.mjz.pendingSkipLines) ? entry.mjz.pendingSkipLines : []
+      continue
+    }
+    if (key.startsWith('mjz:candidate:')) {
+      // 同名行的逐行候选选择：选了候选 → 记学号（落库时注入班级）；跳过/未选 → 跳过。
+      const line = key.slice('mjz:candidate:'.length)
+      if (!entry.mjz) entry.mjz = { step: 'match', matchPassed: false, range: '', startYear: '' }
+      entry.mjz.resolved = entry.mjz.resolved || {}
+      entry.mjz.skipLines = Array.isArray(entry.mjz.skipLines) ? entry.mjz.skipLines : []
+      if (value && value !== '__skip__') {
+        entry.mjz.resolved[line] = value
+        entry.mjz.skipLines = entry.mjz.skipLines.filter((/** @type {any} */ l) => String(l) !== line)
+      } else {
+        entry.mjz.skipLines = [...new Set([...entry.mjz.skipLines, line])]
+        delete entry.mjz.resolved[line]
+      }
       continue
     }
     if (key === 'mjz:range') {

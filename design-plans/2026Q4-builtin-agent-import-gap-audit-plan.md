@@ -281,7 +281,12 @@
 - 新增：`tests/publicityClassify.test.js`（5 项分类）、`tests/aiFileImportService.test.js`（公示文档先问提取/原样保存、材料可选项）。
 - 回归通过：`aiFileImport*/importPlan/publicityClassify` 等 29+ 项；`npx tsc`、`eslint` 通过。
 
-剩余（下一批）：一张卡集中问齐（合并多轮 questions）、预填标来源/置信度、字段映射预览 + 低置信高亮、同名候选逐行选择（P0 顺延）、多图「是否同一份」（P2 顺延）。
+剩余（下一批）：一张卡集中问齐（合并多轮 questions）、预填标来源/置信度、字段映射预览 + 低置信高亮、多图「是否同一份」（P2 顺延）。
+
+补充完成（P3-c 第二批）：
+
+- 内容参与推荐：`targetCandidates`/`detectImportTarget` 增 `contentText` 入参，`report.js` 传 `profile.textPreview`、`computeEntryDraft` 传 `content.text`（要求五.1 第三个来源）。
+- 同名候选逐行选择：`matchMajorZongceRows` 返回同名候选，匹配步骤对每行同名生成 `mjz:candidate:<line>` 下拉（选候选 or 跳过），`refineImportProposal` 接住答案，final 步骤把选中学号/班级注入对应行（要求三.2「可在确认卡选择候选或跳过」）。
 
 ### P4（新课闭环）—— 核心完成（2026-12-20）
 

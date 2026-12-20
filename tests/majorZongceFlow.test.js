@@ -90,6 +90,38 @@ describe('专业综测三步确认：点「继续导入」必须能推进（卡�
     expect(r).toBeNull()
   })
 })
+
+describe('专业综测宽表：同名逐行候选选择（需求三.2）', () => {
+  it('同名行出现逐行候选下拉，选候选后不再重复问', () => {
+    globalThis.__importStore = {
+      students: [
+        { id: 's1', name: '张三', studentNo: 'A1001', class: '机2406-1', grade: '2024级' },
+        { id: 's2', name: '张三', studentNo: 'A1002', class: '机2406-2', grade: '2024级' }
+      ],
+      majorZongce: [], materials: [], settings: {}, logs: [],
+      addLog(entry) { this.logs.push(entry); return entry },
+      markDirty() {},
+      mutations: { applyBatch: () => ({ ok: true, operationIds: [], results: [] }) }
+    }
+    const wideTable = {
+      headers: HEADERS,
+      rows: [['', '机2406-1', '', '张三', '95', '96', '95.5', '']],
+      lines: [3]
+    }
+    const { id, draft } = createImportProposal({
+      table: wideTable, fileName: '专业学年综测.xlsx', userText: '', collection: 'majorZongce'
+    })
+    expect(draft.kind).toBe('questions')
+    const q = draft.questions.find((x) => x.key === 'mjz:candidate:3')
+    expect(q).toBeTruthy()
+    expect(q.options.map((o) => o.value)).toEqual(expect.arrayContaining(['A1001', 'A1002', '__skip__']))
+
+    // 选候选 A1001 → 推进后不再重复问 candidate（可能继续问学年，属正常）
+    const d1 = refineImportProposal(id, [{ key: 'mjz:candidate:3', value: 'A1001' }])
+    expect(d1).toBeTruthy()
+    expect((d1.questions || []).some((x) => x.key === 'mjz:candidate:3')).toBe(false)
+  })
+})
 describe('专业综测长表：班级范围识别（P2-a）', () => {
   function longTable(rows) {
     return { headers: ['班级', '学号', '姓名', '学期', '总分'], rows, lines: rows.map((_, i) => i + 2) }
