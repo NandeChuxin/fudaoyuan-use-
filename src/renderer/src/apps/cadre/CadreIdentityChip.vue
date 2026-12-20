@@ -42,6 +42,7 @@
         <div class="cadre-identity__head-text">
           <strong>{{ displayName }}</strong>
           <span>{{ detailLabel }}</span>
+          <span v-if="classContextLabel" class="cadre-identity__context">{{ classContextLabel }}</span>
           <small>{{ studentSession ? `学号 ${studentSession.studentNo} · 浏览模式` : `账号 ${account.studentNo}` }}</small>
         </div>
       </div>
@@ -130,6 +131,22 @@ const displayName = computed(() =>
 const subLabel = computed(() => studentSession.value
   ? '浏览模式'
   : positionLabel.value)
+
+// 工作区里随授权包下发的「学院 / 导员姓名」（阶段 1 · B1）。
+const ws = computed(() => {
+  const v = store.settings?.cadreWorkspace
+  return v && typeof v === 'object' ? v : null
+})
+const collegeLabel = computed(() => String(ws.value?.college || '').trim())
+const counselorLabel = computed(() => String(ws.value?.counselorName || account.value?.assignedBy || '').trim())
+
+/** 班级 · 导员 · 学院 的上下文行（导员缺失时回退到账号 assignedBy）。 */
+const classContextLabel = computed(() => [
+  account.value?.className || studentSession.value?.className || ws.value?.name || '',
+  counselorLabel.value ? `导员 ${counselorLabel.value}` : '',
+  collegeLabel.value
+].filter(Boolean).join(' · '))
+
 const detailLabel = computed(() => studentSession.value
   ? `${studentSession.value.className || '本班'} · 只读`
   : `${account.value?.organization || ''} · ${positionLabel.value} · ${account.value?.className || '本班'}`.trim())
@@ -224,6 +241,7 @@ function logout() {
 }
 .cadre-identity__head-text strong { font-size: 14px; color: var(--text-1); }
 .cadre-identity__head-text span { font-size: 12px; color: var(--text-2); }
+.cadre-identity__head-text .cadre-identity__context { font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
 .cadre-identity__head-text small { font-size: 11px; color: var(--text-mute); }
 .cadre-identity__note {
   margin: 10px 0;

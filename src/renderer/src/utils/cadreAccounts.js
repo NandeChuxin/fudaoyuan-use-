@@ -534,7 +534,7 @@ export async function changeCadrePassword(account, input = {}) {
 /**
  * 导出授权包。只带派生后的凭据，不带明文密码；辅导员端私钥签名后下发，
  * 班干部端导入时验签，伪造/篡改的包直接拒绝（见 authorizationTrust.js）。
- * @param {{className?:string, classId?:string, accounts?:any[], exportedBy?:string, now?:number}} input
+ * @param {{className?:string, classId?:string, accounts?:any[], exportedBy?:string, counselorName?:string, college?:string, now?:number}} input
  * @returns {Promise<{ok:boolean, reason?:string, package?:any}>}
  */
 export async function buildAuthorizationPackage(input = {}) {
@@ -569,6 +569,8 @@ export async function buildAuthorizationPackage(input = {}) {
     className,
     classId: text(input.classId),
     exportedBy: text(input.exportedBy) || '辅导员',
+    counselorName: text(input.counselorName) || text(input.exportedBy) || '辅导员',
+    college: text(input.college),
     exportedAt: iso(now),
     accounts
   }
@@ -669,6 +671,8 @@ export async function parseAuthorizationPackage(raw) {
       className,
       classId: text(data.classId),
       exportedBy: text(data.exportedBy) || '辅导员',
+      counselorName: text(data.counselorName) || text(data.exportedBy) || '辅导员',
+      college: text(data.college),
       exportedAt: text(data.exportedAt),
       accounts
     }

@@ -95,8 +95,8 @@ export function hasProvisionedCadreAccounts(store) {
  * 统一学号登录：本机还没有这个学号的账号时，按学生名单建档（普通学生，无职务）。
  *
  * 初始密码为学号，首次登录后强制改密 —— 与班干部账号同一套流程。
- * 如果本机已有名单（store.students 非空），学号必须在名单内；名单为空的
- * 新设备按首次使用放行，建档后再由辅导员/班级名单补全身份。
+ * 必须先导入学生名单（store.students 非空），学号必须在名单内且能唯一定位班级；
+ * 名单为空 / 未匹配 / 重复 / 班级冲突都拒绝登录并给出明确提示，不自动分班。
  *
  * @param {any} store
  * @param {{studentNo?:string, name?:string, className?:string, now?:number}} input
@@ -106,17 +106,67 @@ export async function ensureLocalStudentAccount(store, input = {}) {
   if (!studentNo) return { ok: false, reason: '请输入学号' }
   const accounts = accountsDoc(store).accounts
   const existing = accounts.find((item) => item.studentNo === studentNo)
-  if (existing) return { ok: true, created: false, account: existing }
 
+  // ── 登录校验（唯一入口）：必须先导入名单，且学号必须能在名单里唯一定位班级 ──
+  // 口径（2026-12-19）：名单为空 → 拒绝登录；匹配成功 → 自动归入对应班级；
+  // 未匹配 / 重复 / 班级冲突 → 明确提示且不自动分班。
   const roster = Array.isArray(store?.students) ? store.students : []
-  let rosterStudent = null
-  if (roster.length) {
-    rosterStudent = roster.find((item) => normalizeStudentNo(item.studentNo) === studentNo) || null
-    if (!rosterStudent) {
-      return { ok: false, reason: '本机班级名单里没有这个学号，请确认学号或联系辅导员' }
+  if (!roster.length) {
+    return {
+      ok: false,
+      code: 'ROSTER_EMPTY',
+      reason: '本机还没有导入学生名单，请先在班内协作/班长端导入辅导员下发的名单后再登录'
     }
   }
-  const className = String(input.className || rosterStudent?.class || '').trim() || '本班'
+  const matches = roster.filter((item) => item && normalizeStudentNo(item.studentNo) === studentNo)
+  if (!matches.length) {
+    return {
+      ok: false,
+      code: 'ROSTER_NO_MATCH',
+      reason: '本机班级名单里没有这个学号，请确认学号是否正确或联系辅导员导入名单'
+    }
+  }
+  // 重复：名单里同一学号出现多条（无论是否同班）→ 无法唯一确定班级，拒绝自动分班。
+  if (matches.length > 1) {
+    const classes = [...new Set(
+      matches.map((item) => String(item.class || '').trim()).filter(Boolean)
+    )]
+    return {
+      ok: false,
+      code: classes.length > 1 ? 'ROSTER_AMBIGUOUS' : 'ROSTER_DUPLICATE',
+      reason: classes.length > 1
+        ? `名单里学号 ${studentNo} 出现多次且班级不一致（${classes.join('、')}），无法确定归属班级，请联系辅导员修正名单`
+        : `名单里学号 ${studentNo} 重复出现，无法确定归属，请联系辅导员修正名单`
+    }
+  }
+  const rosterStudent = matches[0]
+
+  // 名单里该学号没有班级 → 不自动分班，明确提示。
+  const rosterClass = String(rosterStudent?.class || '').trim()
+  if (!rosterClass) {
+    return {
+      ok: false,
+      code: 'ROSTER_NO_CLASS',
+      reason: `名单里学号 ${studentNo} 没有填写班级，无法自动归班，请联系辅导员补全后再登录`
+    }
+  }
+
+  // 本机已有该学号账号：若账号的班级与名单班级不一致，视为冲突，不静默改班。
+  if (existing) {
+    const existingClass = String(existing.className || '').trim()
+    if (rosterClass && existingClass && existingClass !== rosterClass) {
+      return {
+        ok: false,
+        code: 'CLASS_CONFLICT',
+        reason: `学号 ${studentNo} 本机账号归在「${existingClass}」，但名单里它在「${rosterClass}」，班级冲突，请联系辅导员确认后再登录`
+      }
+    }
+    return { ok: true, created: false, account: existing }
+  }
+
+  // 归班优先级：名单里的真实班级（rosterStudent.class）> 调用方传入的班级 > 「本班」兜底。
+  // 普通学生登录时，只要学号在辅导员导入名单内，就自动归入它所在的那班。
+  const className = rosterClass || String(input.className || '').trim() || '本班'
   const built = await buildStudentAccount(rosterStudent || { studentNo, name: input.name }, {
     className,
     assignedBy: '本机登录',
@@ -586,9 +636,43 @@ export function touchCadreLogin(store, accountId) {
 }
 
 /**
+ * 班级稳定编号的**辅导员端**权威出口（阶段 1 过渡，阶段 2 由账号中心接管）。
+ *
+ * 为什么是辅导员端：班干部端工作区的 classId 是本地随机值（cadreWorkspace.newClassId），
+ * 若放任两端各自生成，加入班级/授权包就会永久对不上号（见 syncDiscovery 的 classId 过滤）。
+ * 这里以「班级名 → 稳定 classId」持久化在 settings.cadreClassIds，导出授权包时带出，
+ * 班干部端导入后 adopt 到本机工作区，使两端 classId 一致。
+ *
+ * classId 形如 `cls_<stablehash>`，由班级名稳定派生（FNV-1a，与 cadreAccountId 同族），
+ * 同名班级在两台机器上得到同一个编号；换班级名则视为不同班。
+ *
+ * @param {any} store
+ * @param {string} className
+ * @returns {string} 稳定 classId（首次生成并持久化）
+ */
+export function ensureCadreClassId(store, className) {
+  const name = String(className || '').trim()
+  if (!name) return ''
+  const map = (store && store.settings && store.settings.cadreClassIds &&
+    typeof store.settings.cadreClassIds === 'object')
+    ? { ...store.settings.cadreClassIds }
+    : {}
+  if (map[name]) return String(map[name])
+  // 与 cadreAccountId 一致的稳定派生，不引入新的哈希实现。
+  const stable = cadreAccountId(name, 'classid')
+  // cadreAccountId 返回 `ca_<hash>_<学号>`，这里取稳定哈希段做成 `cls_<hash>`。
+  const hash = stable.replace(/^ca_/, '').replace(/_[^_]*$/, '')
+  const classId = `cls_${hash}`
+  map[name] = classId
+  store.settings = { ...(store.settings || {}), cadreClassIds: map }
+  if (typeof store.markDirty === 'function') store.markDirty('settings')
+  return classId
+}
+
+/**
  * 导出当前班级的授权包（已删除的账号不会进入包内）。
  * 生成后由辅导员端私钥签名，班干部端导入时验签。
- * @param {any} store @param {{className?:string, classId?:string, exportedBy?:string}} input
+ * @param {any} store @param {{className?:string, classId?:string, exportedBy?:string, counselorName?:string, college?:string}} input
  */
 export async function exportCadreAuthorizationPackage(store, input = {}) {
   const className = String(input.className || '').trim()
@@ -597,7 +681,9 @@ export async function exportCadreAuthorizationPackage(store, input = {}) {
     className,
     classId: input.classId,
     accounts,
-    exportedBy: input.exportedBy
+    exportedBy: input.exportedBy,
+    counselorName: input.counselorName,
+    college: input.college
   })
   if (!built.ok) return built
   audit(store, {

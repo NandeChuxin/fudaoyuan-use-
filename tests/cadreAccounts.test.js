@@ -24,6 +24,7 @@ import {
   batchRemoveCadreAccounts,
   batchResetCadreAccountPasswords,
   batchRevokeCadreAccounts,
+  ensureLocalStudentAccount,
   exportCadreAuthorizationPackage,
   findCadreAccount,
   hasProvisionedCadreAccounts,
@@ -603,5 +604,90 @@ describe('B3-1 · 任期截止、批量回收与回收清单', () => {
     const store = makeStore()
     logCadreRecycleExport(store, { className: '机械2401班', count: 2, fileName: 'a.csv' })
     expect(store.addLog).toHaveBeenCalledWith(expect.objectContaining({ action: '导出回收清单' }))
+  })
+})
+
+describe('学生登录校验与自动归班（名单匹配口径）', () => {
+  function rosterStore(students) {
+    return reactive({ settings: {}, students, markDirty: vi.fn(), addLog: vi.fn() })
+  }
+
+  it('名单唯一匹配 → 自动归入该班（工号与班级来自名单）', async () => {
+    const store = rosterStore([
+      { id: 's1', name: '张伟', studentNo: '2024001', class: '机械2401班' },
+      { id: 's2', name: '李四', studentNo: '2024002', class: '机械2402班' }
+    ])
+    const out = await ensureLocalStudentAccount(store, { studentNo: '2024002', className: '不相关的工作区名' })
+    expect(out.ok).toBe(true);
+    expect(out.created).toBe(true);
+    expect(out.account.className).toBe('机械2402班');
+    expect(out.account.position).toBe('');
+  })
+
+  it('名单中没有该学号 → 明确报错，不自动分班/不建档', async () => {
+    const store = rosterStore([{ id: 's1', name: '张伟', studentNo: '2024001', class: '机械2401班' }])
+    const out = await ensureLocalStudentAccount(store, { studentNo: '2099999' })
+    expect(out.ok).toBe(false);
+    expect(out.code).toBe('ROSTER_NO_MATCH');
+    expect(out.reason).toContain('名单');
+    expect(listCadreAccountsOfClass(store, '机械2401班')).toHaveLength(0);
+  })
+
+  it('名单里同一学号重复 → 提示重复，不建档', async () => {
+    const store = rosterStore([
+      { id: 's1', name: '张伟', studentNo: '2024001', class: '机械2401班' },
+      { id: 's3', name: '张伟', studentNo: '2024001', class: '机械2401班' }
+    ])
+    const out = await ensureLocalStudentAccount(store, { studentNo: '2024001' })
+    expect(out.ok).toBe(false);
+    expect(out.code).toBe('ROSTER_DUPLICATE');
+    expect(out.reason).toContain('重复');
+  })
+
+  it('同一学号跨班重复（班级冲突）→ 提示冲突', async () => {
+    const store = rosterStore([
+      { id: 's1', name: '张伟', studentNo: '2024001', class: '机械2401班' },
+      { id: 's3', name: '张伟', studentNo: '2024001', class: '机械2402班' }
+    ])
+    const out = await ensureLocalStudentAccount(store, { studentNo: '2024001' })
+    expect(out.ok).toBe(false);
+    expect(out.code).toBe('ROSTER_AMBIGUOUS');
+    expect(out.reason).toContain('不一致');
+  })
+
+  it('名单命中但缺班级 → 提示无法归班', async () => {
+    const store = rosterStore([{ id: 's1', name: '张伟', studentNo: '2024001', class: '' }])
+    const out = await ensureLocalStudentAccount(store, { studentNo: '2024001' })
+    expect(out.ok).toBe(false);
+    expect(out.code).toBe('ROSTER_NO_CLASS');
+    expect(out.reason).toContain('班级');
+  })
+
+  it('本机已有账号且与名单班级一致 → 复用原账号，不重复建档', async () => {
+    const store = rosterStore([{ id: 's1', name: '张伟', studentNo: '2024001', class: '机械2401班' }])
+    const first = await ensureLocalStudentAccount(store, { studentNo: '2024001' })
+    const second = await ensureLocalStudentAccount(store, { studentNo: '2024001' })
+    expect(second.ok).toBe(true);
+    expect(second.created).toBe(false);
+    expect(second.account.id).toBe(first.account.id);
+  })
+
+  it('本机已有账号但班级与名单不一致 → 班级冲突，不静默改班', async () => {
+    const store = rosterStore([{ id: 's1', name: '张伟', studentNo: '2024001', class: '机械2401班' }])
+    await ensureLocalStudentAccount(store, { studentNo: '2024001' })
+    // 模拟后来名单改成另一班
+    store.students = [{ id: 's1', name: '张伟', studentNo: '2024001', class: '机械2403班' }]
+    const out = await ensureLocalStudentAccount(store, { studentNo: '2024001' })
+    expect(out.ok).toBe(false);
+    expect(out.code).toBe('CLASS_CONFLICT');
+    expect(out.reason).toContain('冲突');
+  })
+
+  it('名单为空（未导入名单）→ 拒绝登录，不自动分班', async () => {
+    const store = rosterStore([])
+    const out = await ensureLocalStudentAccount(store, { studentNo: '2024999', className: '机械2401班' })
+    expect(out.ok).toBe(false)
+    expect(out.code).toBe('ROSTER_EMPTY')
+    expect(out.reason).toContain('名单')
   })
 })

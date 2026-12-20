@@ -235,6 +235,15 @@
               placeholder="搜索姓名或学号"
               class="cadre-panel__search"
             />
+            <el-button
+              size="small"
+              :disabled="!activeAccounts.length"
+              :loading="exportBusy"
+              @click="exportAuthorization"
+            >
+              <el-icon><Download /></el-icon>
+              下发授权包
+            </el-button>
           </div>
         </header>
 
@@ -600,6 +609,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowRight,
+  Download,
   Plus,
   Upload
 } from '@element-plus/icons-vue'
@@ -622,6 +632,8 @@ import {
   batchRemoveCadreAccounts,
   batchResetCadreAccountPasswords,
   batchRevokeCadreAccounts,
+  ensureCadreClassId,
+  exportCadreAuthorizationPackage,
   listCadreAccounts,
   listCadreAccountsOfClass,
   logCadreRecycleExport,
@@ -632,7 +644,7 @@ import {
   setCadreAccountTermEnd,
   updateCadreAccounts
 } from '../utils/cadreAccountStore'
-import { accountStatusLabel, isTermExpired } from '../utils/cadreAccounts'
+import { accountStatusLabel, authorizationPackageFileName, isTermExpired } from '../utils/cadreAccounts'
 
 const store = useAppStore()
 const router = useRouter()
@@ -833,6 +845,9 @@ const termEndAccountId = ref('')
 const termEndValue = ref('')
 const termEndBusy = ref(false)
 
+// ── 下发授权包（阶段 1 过渡：复用签名授权包；阶段 2 由账号中心接管）──
+const exportBusy = ref(false)
+
 function openTermEnd(account) {
   if (!account) return
   termEndAccountId.value = account.id
@@ -915,6 +930,50 @@ async function startClassArchive() {
     ElMessage.error((error && error.message) || '导出班级档案包失败')
   } finally {
     archiveBusy.value = false
+  }
+}
+
+/**
+ * 下发授权包（阶段 1 过渡）：把当前班级在任班干部账号 + 稳定 classId 打包签名，
+ * 生成 .ewcadre.json 交学生导入到班干部端。阶段 2 起改为账号中心在线下发，本入口退回为离线兜底。
+ */
+async function exportAuthorization() {
+  if (exportBusy.value) return
+  const targetClass = String(className.value || '').trim()
+  const accounts = listCadreAccountsOfClass(store, targetClass).filter((a) => a.status === 'active')
+  if (!targetClass || !accounts.length) { ElMessage.info('当前班级没有可下发的在任班干部'); return }
+  const ok = await confirmExport({
+    scope: `${targetClass} · 在任班干部 ${accounts.length} 人`,
+    count: accounts.length,
+    sensitiveFields: [],
+    masked: false,
+    title: '确认下发授权包'
+  })
+  if (!ok) return
+  exportBusy.value = true
+  try {
+    const classId = ensureCadreClassId(store, targetClass)
+    // 学院取自该班学生名单的 department（取第一个非空）；导员姓名取 settings.userName（兼容旧键 counselor）。
+    const rosterOfClass = students.value.filter((s) => String(s.class || '').trim() === targetClass)
+    const college = rosterOfClass.map((s) => String(s.department || '').trim()).find(Boolean) || ''
+    const counselorName = String(store.settings?.userName || store.settings?.counselor || '').trim() || '辅导员'
+    const result = await exportCadreAuthorizationPackage(store, {
+      className: targetClass,
+      classId,
+      exportedBy: counselorName,
+      counselorName,
+      college
+    })
+    if (!result.ok || !result.package) {
+      ElMessage.warning(result.reason || '导出授权包失败');
+      return
+    }
+    const fileName = authorizationPackageFileName(targetClass)
+    const content = JSON.stringify(result.package, null, 2)
+    downloadFile(fileName, content, 'application/json')
+    ElMessage.success(`授权包已下发（${result.package.accounts.length} 人）；请将 ${fileName} 交给班干部导入`)
+  } finally {
+    exportBusy.value = false
   }
 }
 

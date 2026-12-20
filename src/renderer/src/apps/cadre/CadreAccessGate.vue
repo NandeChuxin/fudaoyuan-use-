@@ -31,14 +31,18 @@
         </span>
       </header>
 
-      <!-- ① 登录：普通同学与班干部统一用 学号 + 密码（初始密码 = 学号） -->
+      <!-- ① 登录：班干部（学号 + 密码，必须已下发）+ 导入授权包 + 普通学生只读浏览 -->
       <div v-if="panel === 'login'" class="cadre-access__card">
         <p class="cadre-access__eyebrow">身份验证</p>
-        <h1 id="cadre-access-title">学号登录</h1>
-        <p class="cadre-access__desc">
-          普通同学和班干部使用同一个入口：输入<strong>学号</strong>和<strong>密码</strong>即可登录。
+        <h1 id="cadre-access-title">{{ mode === 'cadre' ? '班干部登录' : '普通学生浏览' }}</h1>
+        <p v-if="mode === 'cadre'" class="cadre-access__desc">
+          班干部需先由辅导员<strong>下发授权包</strong>并导入本机，再用<strong>学号</strong>和<strong>密码</strong>登录。
           首次登录的初始密码为你的学号，登录后需修改密码。
-          <strong>普通同学登录后为浏览模式（仅浏览）</strong>：只能查看公开信息与本人材料。
+          没有被下发账号的同学请使用下方「普通学生浏览」。
+        </p>
+        <p v-else class="cadre-access__desc">
+          输入<strong>学号</strong>即可<strong>仅浏览</strong>本班公开信息与维护本人综测材料（初始密码为学号）。
+          本模式<strong>只读</strong>，不提供任何班干部管理入口。
         </p>
 
         <el-form label-position="top" class="cadre-access__form" @submit.prevent>
@@ -75,6 +79,15 @@
           :title="error"
         />
 
+        <el-alert
+          v-if="importNotice"
+          class="cadre-access__alert"
+          type="success"
+          show-icon
+          :closable="false"
+          :title="importNotice"
+        />
+
         <el-button
           type="primary"
           size="large"
@@ -82,11 +95,38 @@
           :loading="loginBusy"
           @click="submitLogin"
         >
-          登录
+          {{ mode === 'cadre' ? '登录' : '进入浏览' }}
         </el-button>
 
+        <div class="cadre-access__links">
+          <button
+            v-if="mode === 'cadre'"
+            type="button"
+            class="cadre-access__link"
+            :disabled="importBusy"
+            @click="pickAuthorizationFile"
+          >
+            {{ importBusy ? '正在导入…' : '导入辅导员下发的授权包' }}
+          </button>
+          <button
+            type="button"
+            class="cadre-access__link"
+            @click="switchMode(mode === 'cadre' ? 'student' : 'cadre')"
+          >
+            {{ mode === 'cadre' ? '普通学生浏览（只读）' : '返回班干部登录' }}
+          </button>
+        </div>
+
+        <input
+          ref="authorizationInput"
+          type="file"
+          accept=".json,.ewcadre.json,application/json"
+          class="cadre-access__file"
+          @change="onAuthorizationFile"
+        />
+
         <div class="cadre-access__foot">
-          <span>普通同学登录后仅可浏览公开信息与维护本人综测材料；班干部按职务放行。</span>
+          <span>没有被辅导员下发的账号只能用「普通学生浏览」；班干部按职务放行业务模块。</span>
         </div>
       </div>
     </div>
@@ -95,6 +135,7 @@
 
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import { useAppStore } from '../../stores/appStore'
 import { useCadreWorkspace } from './cadreWorkspace'
 import {
@@ -106,6 +147,7 @@ import {
 import { authenticateCadreAccount, isTermExpired } from '../../utils/cadreAccounts'
 import {
   ensureLocalStudentAccount,
+  importCadreAuthorizationPackage,
   listCadreAccounts,
   touchCadreLogin,
   updateLocalAccountProfile
@@ -113,11 +155,17 @@ import {
 
 const store = useAppStore()
 const emit = defineEmits(['ready'])
-const { workspace, hasWorkspace, setProfile } = useCadreWorkspace(store)
+const { workspace, hasWorkspace, setProfile, adoptClassId, applyClassContext } = useCadreWorkspace(store)
 
 const loginBusy = ref(false)
+const importBusy = ref(false)
 const error = ref('')
+const importNotice = ref('')
 const loginForm = ref({ account: '', password: '' })
+/** @type {import('vue').Ref<null|HTMLInputElement>} */
+const authorizationInput = ref(null)
+/** 入口模式：cadre = 班干部登录（必须有下发账号）；student = 普通学生只读浏览（可自动建档）。 */
+const mode = ref('cadre')
 
 const accounts = computed(() => listCadreAccounts(store))
 
@@ -239,10 +287,38 @@ function onLoginEnter() {
   return submitLogin()
 }
 
-/** 统一学号 + 密码登录：普通同学首次登录自动建档（初始密码 = 学号，首登改密）。 */
+function switchMode(next) {
+  mode.value = next === 'student' ? 'student' : 'cadre'
+  error.value = ''
+  importNotice.value = ''
+}
+
+/** 登录成功后的身份确认：班级 / 职务 / 导员 / 学院。 */
+function notifyIdentity(account) {
+  if (!account) return
+  const position = String(account.position || '').trim() || '普通同学（只读）'
+  const ws = store.settings?.cadreWorkspace
+  const college = String(ws?.college || '').trim()
+  const counselor = String(ws?.counselorName || account.assignedBy || '').trim()
+  const parts = [
+    account.name || '',
+    account.className ? `${account.className}` : '',
+    position,
+    counselor ? `导员 ${counselor}` : '',
+    college
+  ].filter(Boolean)
+  ElMessage.success(`已登录：${parts.join(' · ')}`)
+}
+
+/**
+ * 登录（按当前入口模式分流）：
+ *  - cadre：只认「辅导员已下发」的账号，本机没有该学号账号时**明确报错**并引导导入授权包，绝不自动建档冒用。
+ *  - student：普通学生只读浏览，本机无账号时自动建档（position 为空 = 只读），保持本人综测材料等只读/本人能力。
+ */
 async function submitLogin() {
   if (loginBusy.value) return
   error.value = ''
+  importNotice.value = ''
   const studentNo = String(loginForm.value.account || '').replace(/\s+/g, '')
   if (!studentNo || !loginForm.value.password) {
     error.value = '请输入学号和密码'
@@ -250,12 +326,40 @@ async function submitLogin() {
   }
   loginBusy.value = true
   try {
-    const ensured = await ensureLocalStudentAccount(store, {
-      studentNo,
-      className: workspace.value?.name || ''
-    })
-    if (!ensured.ok) {
-      error.value = ensured.reason || '无法创建账号'
+    if (mode.value === 'student') {
+      // 普通学生浏览：本机无账号时才自动建档（无职务 = 只读）。
+      // 口径 Y：账号是唯一权威源——若本机账号表里该学号已由辅导员下发（带职务），
+      // 则无论从哪个入口登录都按班干部放行，不因「普通学生浏览」入口而降级为只读。
+      const ensured = await ensureLocalStudentAccount(store, {
+        studentNo,
+        className: workspace.value?.name || ''
+      })
+      if (!ensured.ok) {
+        error.value = ensured.reason || '无法建档'
+        return
+      }
+      const result = await authenticateCadreAccount(listCadreAccounts(store), {
+        account: studentNo,
+        password: loginForm.value.password
+      })
+      if (!result.ok) {
+        error.value = result.message || '登录失败'
+        return
+      }
+      // 账号决定身份：有职务按班干部矩阵，无职务按普通学生只读。
+      setCadreSession(sessionFromAccount(result.account))
+      loginForm.value.password = ''
+      error.value = ''
+      syncWorkspaceIdentity(result.account)
+      touchCadreLogin(store, result.account.id)
+      notifyIdentity(result.account)
+      return
+    }
+
+    // 班干部登录：不允许自动建档。本机没有该学号的账号 = 未下发。
+    const existing = listCadreAccounts(store).find((item) => String(item.studentNo || '').replace(/\s+/g, '') === studentNo)
+    if (!existing) {
+      error.value = '本机没有这个学号的班干部账号。请先让辅导员「下发授权包」并在本机导入。'
       return
     }
     const result = await authenticateCadreAccount(listCadreAccounts(store), {
@@ -271,10 +375,69 @@ async function submitLogin() {
     error.value = ''
     syncWorkspaceIdentity(result.account)
     touchCadreLogin(store, result.account.id)
+    notifyIdentity(result.account)
   } finally {
     loginBusy.value = false
   }
 }
+
+function pickAuthorizationFile() {
+  if (importBusy.value) return
+  error.value = ''
+  importNotice.value = ''
+  authorizationInput.value?.click()
+}
+
+/**
+ * 导入辅导员下发的授权包（阶段 1 过渡）：解析 + 验签 + 落地本机账号表。
+ * classId 优先从「本机工作区」取；工作区尚未绑定班级时用包内 classId，并在登录后由
+ * syncWorkspaceIdentity 对齐。跨班（本机已绑别的班）会被 applyAuthorizationPackage 拒绝。
+ */
+async function onAuthorizationFile(event) {
+  const file = event && event.target ? event.target.files && event.target.files[0] : null
+  if (!file) return
+  importBusy.value = true
+  error.value = ''
+  importNotice.value = ''
+  try {
+    const text = await file.text()
+    const boundClassName = String(workspace.value?.name || '').trim()
+    const boundClassId = String(workspace.value?.classId || '').trim()
+    const result = await importCadreAuthorizationPackage(store, text, {
+      className: boundClassName,
+      classId: boundClassId
+    })
+    if (!result.ok) {
+      error.value = result.reason || '导入失败'
+      return
+    }
+    // 把授权包携带的稳定 classId 对齐到本机工作区（若尚未绑定或无编号）。
+    const pkgClassId = String(result.package?.classId || '').trim()
+    if (pkgClassId && hasWorkspace.value && String(workspace.value?.classId || '') !== pkgClassId) {
+      const adopted = adoptClassId(pkgClassId, { force: false })
+      if (adopted && adopted.requiresConfirm) {
+        importNotice.value = importNotice.value || '授权包已导入，但本机班级编号与授权包不一致，请在「班内协同」确认加入班级'
+      }
+    }
+    // 导员姓名 + 学院随授权包落地到工作区，供顶栏/身份确认展示。
+    applyClassContext({
+      college: result.package?.college,
+      counselorName: result.package?.counselorName
+    })
+    const summary = result.summary || {}
+    importNotice.value = [
+      summary.added ? `新增 ${summary.added} 个账号` : '',
+      summary.updated ? `更新 ${summary.updated} 个账号` : '',
+      summary.revoked ? `停用 ${summary.revoked} 个账号` : ''
+    ].filter(Boolean).join('，') + '；现在可用「班干部登录」进入'
+  } catch (err) {
+    error.value = (err && err.message) || '读取授权包失败'
+  } finally {
+    importBusy.value = false
+    if (authorizationInput.value) authorizationInput.value.value = ''
+  }
+}
+
 
 </script>
 
@@ -432,6 +595,25 @@ async function submitLogin() {
   align-items: center;
   gap: 4px;
 }
+.cadre-access__links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+.cadre-access__link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-ink);
+  font-size: var(--fs-2xs);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.cadre-access__link:hover { color: var(--accent); }
+.cadre-access__link:disabled { color: var(--text-mute); cursor: default; text-decoration: none; }
 .cadre-access__confirm {
   display: flex;
   flex-direction: column;
