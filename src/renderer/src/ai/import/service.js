@@ -24,6 +24,7 @@ import { uid } from '../../utils/dates'
 import { matchImportHeaderDetailed } from '../../utils/importAliases'
 import { isElectron } from '../../utils/ebridge'
 import { detectImportTarget, buildImportPlan, aiImportTargets } from './plan'
+import { classifyPublicity } from '../recognition/publicityClassify'
 import { asMajorZongceWide, parseMajorZongceWide, majorZongceStartYear, computeMajorZongceYear } from '../../utils/majorZongceWide'
 import { detectTableClasses, managedClasses, classRangeDecision } from './classRange'
 import { termOptions } from '../../utils/term'
@@ -84,13 +85,16 @@ function targetSelectionDraft(fileName, totalRows, hints = []) {
     ranked.push(t)
   }
   const options = ranked.map((t) => ({ value: t.collection, label: t.label }))
+  // 需求五.2：认不出业务模块时不再静默落材料，但保留「上传材料原样保存」作为可选项，
+  // 让用户主动选「当材料存」也能走通（materials 不在 aiImportTargets 里，这里手动补一项）。
+  options.push({ value: 'materials', label: '上传材料（原样保存）' })
   return {
     kind: 'questions',
     collection: '',
     label: '选择导入模块',
     title: '选择导入模块',
     fileName,
-    summary: `已读取《${fileName}》共 ${totalRows} 行，但没能确定它属于哪个业务模块。请选择要导入到哪个模块（选定后才能生成预览并写库，不会被当作纯材料保存）。`,
+    summary: `已读取《${fileName}》共 ${totalRows} 行，但没能确定它属于哪个业务模块。请选择要导入到哪个模块（选定后才能生成预览并写库）；若只想保留原始内容，可选「上传材料（原样保存）」。`,
     stats: {
       totalRows, validRows: 0, added: 0, updated: 0, skipped: 0,
       failed: 0, duplicates: 0, unchanged: 0, warnings: 0, rooms: 0, students: 0
@@ -157,6 +161,41 @@ function scoreTypeQuestionDraft(fileName, totalRows, candidates = []) {
     changes: [],
     // 供 refineImportProposal 回填到 entry.collection 的映射（两个候选集合）。
     scoreTypeMap: { zongce: zongceTarget, academic: academicTarget }
+  }
+}
+
+/**
+ * 公示/通知类文档命中「成绩/获奖/名单公示」时的二选一：提取成对应模块记录，还是原样存材料。
+ * 不静默替用户决定——需求五.3 要求先问性质、再让用户选提取或原样保存。
+ * @param {any} entry
+ * @param {{kind:string, module:string, label:string}} pub classifyPublicity 的结果
+ */
+function publicityQuestionDraft(entry, pub) {
+  const totalRows = (entry.table.rows || []).length
+  return {
+    kind: 'questions',
+    collection: '',
+    label: '确认公示类型',
+    title: `这是「${pub.kind}」，要提取还是原样保存？`,
+    fileName: entry.fileName,
+    summary: `已读取《${entry.fileName}》，识别为「${pub.kind}」。请选择：提取成「${pub.label}」记录（可结构化导入），或作为「上传材料」原样保存。`,
+    stats: emptyImportStats(totalRows),
+    questions: [
+      {
+        key: 'publicity',
+        label: '本次如何处理？',
+        type: 'select',
+        options: [
+          { value: `extract:${pub.module}`, label: `提取成「${pub.label}」记录` },
+          { value: 'material', label: '上传材料（原样保存）' }
+        ],
+        value: ''
+      }
+    ],
+    skippedRows: [],
+    failures: [],
+    warnings: [],
+    changes: []
   }
 }
 
@@ -605,6 +644,19 @@ function computeEntryDraft(entry) {
   const totalRows = (table.rows || []).length
 
   let collection = entry.collection
+  // 需求五.3：公示/通知类文档先判断性质。文档文本（content.text）命中成绩/获奖/名单公示时，
+  // 先问「提取成对应模块记录 or 原样保存」，不静默决定；普通通知/无命中继续走后续流程。
+  if (!entry.publicityResolved) {
+    const docText = String((entry.content && entry.content.text) || '')
+    if (docText) {
+      const pub = classifyPublicity({ fileName: entry.fileName, contentText: docText })
+      if (pub && pub.kind !== '普通通知') {
+        entry.publicity = pub
+        return publicityQuestionDraft(entry, pub)
+      }
+    }
+    entry.publicityResolved = true
+  }
   if (!collection && entry.recognition && entry.recognition.target) {
     // 本地识别报告已给出「唯一高置信」推荐：预填目标模块，后续仍走权限/映射校验。
     const rec = entry.recognition.target
@@ -830,6 +882,16 @@ export function refineImportProposal(id, answers = []) {
     }
     if (key === 'collection') {
       entry.collection = value
+      continue
+    }
+    if (key === 'publicity') {
+      // 公示类二选一：提取成对应模块记录（extract:collection）或原样存材料（material）。
+      entry.publicityResolved = true
+      if (String(value || '').startsWith('extract:')) {
+        entry.collection = String(value).slice('extract:'.length)
+      } else {
+        entry.collection = 'materials'
+      }
       continue
     }
     if (key === 'defaultBuilding') {

@@ -38,7 +38,10 @@ function toCardProp(id, draft) {
       label: q.label,
       type: q.type || 'select',
       placeholder: q.placeholder || '',
-      value: q.value != null ? String(q.value) : '',
+      // 多选（班级等）的值是数组，不能被 String() 压成 "班1,班2" 字符串，否则 el-select multiple 回显不了。
+      value: (q.type === 'multiselect' || q.multiple) && Array.isArray(q.value)
+        ? q.value.map((/** @type {any} */ v) => String(v))
+        : (q.value != null ? String(q.value) : ''),
       options: (q.options || []).map((o) => ({ value: String(o.value), label: String(o.label) }))
     })),
     changes: (draft.changes || []).slice(0, 60).map((c) => ({
@@ -222,7 +225,7 @@ export async function uploadImportFile(file, opts = {}) {
       fileName,
       userText: note,
       collection: documentProfile ? 'materials' : String(opts.collection || ''),
-      content: documentProfile ? { fileType: String(documentProfile.ext || ''), sheetName: fileName } : {},
+      content: documentProfile ? { fileType: String(documentProfile.ext || ''), sheetName: fileName, text: String(documentProfile.textPreview || '') } : {},
       recognition
     })
     const prop = toCardProp(id, draft)

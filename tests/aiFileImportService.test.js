@@ -177,12 +177,14 @@ describe('AI 文件导入服务：确认前不写库，确认后走 mutation + �
       userText: ''
     })
     const draft = first.draft
-    // A1：不再是 materials「原样保存」，而是问用户导入到哪个业务模块
+    // A1：不再是 materials「原样保存」静默兜底，而是问用户导入到哪个业务模块
     expect(draft.kind).toBe('questions')
     expect(draft.questions[0].key).toBe('collection')
     expect(draft.questions[0].options.length).toBeGreaterThan(0)
-    // 候选里不包含 materials（禁止把表格只当材料保存）
-    expect(draft.questions[0].options.every((o) => o.value !== 'materials')).toBe(true)
+    // 需求五.2：业务模块候选齐全，「上传材料（原样保存）」作为最后一个可选项，不再静默落材料
+    const opts = draft.questions[0].options
+    expect(opts[opts.length - 1].value).toBe('materials')
+    expect(opts.slice(0, -1).every((o) => o.value !== 'materials')).toBe(true)
     expect(store.materials).toHaveLength(0)
   })
 
@@ -213,6 +215,26 @@ describe('AI 文件导入服务：确认前不写库，确认后走 mutation + �
     expect(draft.kind).toBe('ready')
     // 确认前不写库
     expect(store.materials).toHaveLength(0)
+  })
+
+  it('公示类文档先问「提取 or 原样保存」，不静默存材料', () => {
+    const { id, draft } = createImportProposal({
+      table: { headers: ['内容'], rows: [['2024级综合测评成绩公示名单'], ['张三 90']], lines: [1, 2] },
+      fileName: '成绩公示.pdf',
+      userText: '',
+      collection: 'materials',
+      content: { fileType: 'pdf', sheetName: '成绩公示.pdf', text: '2024级综合测评成绩公示名单：张三 90 分' }
+    })
+    expect(draft.kind).toBe('questions')
+    expect(draft.questions[0].key).toBe('publicity')
+    const vals = draft.questions[0].options.map((o) => o.value)
+    expect(vals).toContain('extract:scores')
+    expect(vals).toContain('material')
+
+    // 选「原样保存」→ 材料
+    const materialDraft = refineImportProposal(id, [{ key: 'publicity', value: 'material' }])
+    expect(materialDraft.collection).toBe('materials')
+    expect(materialDraft.material).toBe(true)
   })
 
   it('JSON 记录数组可转成同构表格复用导入链路', () => {

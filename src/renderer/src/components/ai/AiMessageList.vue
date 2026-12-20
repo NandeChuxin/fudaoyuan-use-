@@ -269,6 +269,7 @@
                   v-if="q.type === 'multiselect'"
                   v-model="q.value"
                   multiple
+                  filterable
                   size="small"
                   :placeholder="q.placeholder || '请选择'"
                 >
@@ -282,6 +283,7 @@
                 <el-select
                   v-else-if="q.type === 'select'"
                   v-model="q.value"
+                  filterable
                   size="small"
                   :placeholder="q.placeholder || '请选择'"
                 >

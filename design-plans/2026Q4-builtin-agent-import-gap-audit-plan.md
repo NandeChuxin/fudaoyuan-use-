@@ -267,6 +267,22 @@
 - 新增：`tests/aiFileImportService.test.js`（文档/图片 → materials 提案，确认前不写库）。
 - 回归通过：`xlsxTable/importer/headerDetect/aiFileImport/fileProfile` 等 61+ 项；`npx tsc`、`eslint` 通过。
 
+### P3（确认卡收敛与公示类）—— 进行中（2026-12-20，第一批）
+
+已完成：
+
+1. `ai/session/fileImports.js` `toCardProp`：多选（班级等）预填保留数组，不再被 `String()` 压成字符串。
+2. `ai/import/service.js` `targetSelectionDraft`：候选末尾补「上传材料（原样保存）」可选项（需求五.2）。
+3. `components/ai/AiMessageList.vue`：确认卡的 `el-select`（单选/多选）加 `filterable`（可搜索下拉，需求六.1）。
+4. 新增 `ai/recognition/publicityClassify.js` + `service.js` 接入：公示/通知文档（content.text）先判性质（成绩/获奖/名单公示/普通通知），命中成绩/获奖/名单公示时先问「提取成对应模块 or 原样保存」（需求五.3）；`refineImportProposal` 接住 `publicity` 答案；`uploadImportFile` 对文档透传 `content.text`。
+
+测试证据：
+
+- 新增：`tests/publicityClassify.test.js`（5 项分类）、`tests/aiFileImportService.test.js`（公示文档先问提取/原样保存、材料可选项）。
+- 回归通过：`aiFileImport*/importPlan/publicityClassify` 等 29+ 项；`npx tsc`、`eslint` 通过。
+
+剩余（下一批）：一张卡集中问齐（合并多轮 questions）、预填标来源/置信度、字段映射预览 + 低置信高亮、同名候选逐行选择（P0 顺延）、多图「是否同一份」（P2 顺延）、内容参与推荐（P2 顺延）。
+
 ---
 
 ## 8. 明确不做 / 边界
