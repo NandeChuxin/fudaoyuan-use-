@@ -477,7 +477,7 @@ import {
   buildRanks, buildCourseGroups, courseState, countFailedCourses, courseGpa, tlDotClass,
   buildMajorAcademicRanks, buildMajorZongceRanks
 } from '../utils/scoreBoard'
-import { ZONGCE_GRADES, ZONGCE_TOTAL_MAX, ZONGCE_CATEGORY_FIELDS } from '../utils/constants/status'
+import { ZONGCE_GRADES, ZONGCE_TOTAL_MAX, ZONGCE_CATEGORY_FIELDS, ZONGCE_DIMENSIONS } from '../utils/constants/status'
 import EmptyState from '../components/feedback/EmptyState.vue'
 import EditorModal from '../components/modal/EditorModal.vue'
 import PageHeader from '../components/common/PageHeader.vue'
@@ -1012,11 +1012,8 @@ function zongceDimsText(row) {
       .map(([label, value]) => `${label} ${value}`)
       .join(' · ')
   }
-  // 回落到旧六维（老数据兼容）
-  const dims = [
-    ['思想品德', row.moral], ['学业水平', row.academic], ['体育健康', row.physical],
-    ['美育素养', row.aesthetic], ['劳动实践', row.labor], ['创新实践', row.innovation]
-  ]
+  // 回落到旧六维（老数据兼容）：维度名与键来自 ZONGCE_DIMENSIONS，不就地写标签。
+  const dims = ZONGCE_DIMENSIONS.map((/** @type {{key:string,label:string}} */ d) => [d.label, row[d.key]])
   return dims
     .filter(([, v]) => v !== undefined && v !== null && v !== '')
     .map(([label, value]) => `${label} ${value}`)

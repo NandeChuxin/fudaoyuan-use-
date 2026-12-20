@@ -309,6 +309,9 @@ export const T5_COMPETITION = {
   note: '不同项目可累计；同一项目获不同等级取最高不累计'
 }
 
+/** 学科竞赛目录分类（A 类三级 + B 类），下拉选项与 catalogRatio 键一致。 */
+export const CATALOG_CLASS_OPTIONS = ['A1', 'A2', 'A3', 'B']
+
 /** 实践能力·公益志愿（附件1 三(一)）。每次 1~2 分（区间，需核定），累计超 10 按 10。 */
 export const PRACTICE_PUBLIC = {
   clause: '附件1·三（一）',

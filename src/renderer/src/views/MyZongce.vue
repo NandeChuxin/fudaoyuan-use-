@@ -128,7 +128,7 @@
           <el-form-item label="本人角色/排名"><el-input-number v-model="declareForm.rank" :min="0" :max="20" style="width:100%" /></el-form-item>
           <el-form-item label="团队人数"><el-input-number v-model="declareForm.teamSize" :min="1" :max="50" style="width:100%" /></el-form-item>
           <el-form-item label="次数"><el-input-number v-model="declareForm.count" :min="1" :max="100" style="width:100%" /></el-form-item>
-          <el-form-item label="竞赛目录分类"><el-select v-model="declareForm.catalogClass" clearable style="width:100%"><el-option v-for="c in ['A1','A2','A3','B']" :key="c" :label="c" :value="c" /></el-select></el-form-item>
+          <el-form-item label="竞赛目录分类"><el-select v-model="declareForm.catalogClass" clearable style="width:100%"><el-option v-for="c in CATALOG_CLASS_OPTIONS" :key="c" :label="c" :value="c" /></el-select></el-form-item>
           <el-form-item label="说明"><el-input v-model="declareForm.description" type="textarea" :rows="2" placeholder="补充说明、证明材料等" /></el-form-item>
         </el-form>
         <p v-if="declareSuggestion != null" class="my-zongce__suggestion">
@@ -177,6 +177,7 @@ import { termOptions, termsInUse } from '../utils/term'
 import { viewerStudentNo as currentStudentNo, viewerRole } from '../features/accessControl'
 import { scoreItems } from '../utils/zongce/compute'
 import { DECLARATION_CATEGORIES } from '../utils/zongce/compute'
+import { CATALOG_CLASS_OPTIONS } from '../utils/zongce/rules'
 import { selectZongceConfig, activePeriod, periodPhase } from '../utils/zongce/store'
 import {
   declarationStatusLabel, declarationStatusVariant,
@@ -522,6 +523,6 @@ async function removeDeclare(row) {
 .my-zongce__table { width: 100%; }
 .my-zongce__form { padding: var(--sp-2) 0; }
 .my-zongce__suggestion { margin: var(--sp-2) 0 0; font-size: var(--fs-2xs); color: var(--text-2); }
-.my-zongce__suggestion strong { color: var(--pure-accent); font-size: var(--fs-body); }
+.my-zongce__suggestion strong { color: var(--accent); font-size: var(--fs-body); }
 .my-zongce__review-tag { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: var(--r-pill); background: var(--warn-soft); color: var(--warn-ink); }
 </style>

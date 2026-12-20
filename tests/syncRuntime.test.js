@@ -1,9 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import { createSyncRuntime } from '../src/main/cadre/syncRuntime.js'
 
+function makeFs() {
+  const files = new Map()
+  return {
+    files,
+    readFileSync(p) {
+      if (!files.has(p)) throw new Error('ENOENT')
+      return files.get(p)
+    },
+    writeFileSync(p, d) {
+      files.set(p, d)
+    }
+  }
+}
+
 describe('班内同步运行时（ADR-011）', () => {
   it('init 绑定班级与身份；generatePairCodeNow 产生可消耗的 6 位码', () => {
-    const runtime = createSyncRuntime({ dir: 'C:/tmp', deviceId: 'hub' })
+    const runtime = createSyncRuntime({ dir: 'C:/tmp', fs: makeFs(), deviceId: 'hub' })
     runtime.init({ classId: 'cls_1', name: '班长机', isMonitor: true })
     const { code } = runtime.generatePairCodeNow()
     expect(code).toMatch(/^[23456789]{6}$/)
@@ -12,7 +26,7 @@ describe('班内同步运行时（ADR-011）', () => {
   })
 
   it('pair：班级一致且配对码正确才签发 token；错误码/异班拒绝', () => {
-    const runtime = createSyncRuntime({ dir: 'C:/tmp', deviceId: 'hub', now: () => '2026-10-26T00:00:00.000Z' })
+    const runtime = createSyncRuntime({ dir: 'C:/tmp', fs: makeFs(), deviceId: 'hub', now: () => '2026-10-26T00:00:00.000Z' })
     runtime.init({ classId: 'cls_1', name: '班长机', isMonitor: true })
     const { code } = runtime.generatePairCodeNow()
 
@@ -25,7 +39,7 @@ describe('班内同步运行时（ADR-011）', () => {
   })
 
   it('auth：配对过的设备用正确 token 放行，撤销后拒绝', () => {
-    const runtime = createSyncRuntime({ dir: 'C:/tmp', deviceId: 'hub' })
+    const runtime = createSyncRuntime({ dir: 'C:/tmp', fs: makeFs(), deviceId: 'hub' })
     runtime.init({ classId: 'cls_1', name: '班长机', isMonitor: true })
     const { code } = runtime.generatePairCodeNow()
     const paired = runtime.pair({ deviceId: 'dev-a', classId: 'cls_1', pairCode: code })
@@ -38,7 +52,7 @@ describe('班内同步运行时（ADR-011）', () => {
   })
 
   it('默认内存 apply/operationsSince：操作幂等、按游标增量、推送不再改写拉取游标', async () => {
-    const runtime = createSyncRuntime({ dir: 'C:/tmp', deviceId: 'hub' })
+    const runtime = createSyncRuntime({ dir: 'C:/tmp', fs: makeFs(), deviceId: 'hub' })
     runtime.init({ classId: 'cls_1', name: '班长机', isMonitor: true })
 
     const ops = [
@@ -57,7 +71,7 @@ describe('班内同步运行时（ADR-011）', () => {
   })
 
   it('D-3：status 返回真实地址与中枢信息，stop 后仍保留最后地址', async () => {
-    const runtime = createSyncRuntime({ dir: 'C:/tmp', deviceId: 'hub' })
+    const runtime = createSyncRuntime({ dir: 'C:/tmp', fs: makeFs(), deviceId: 'hub' })
     runtime.init({ classId: 'cls_1', name: '班长机', isMonitor: true })
     const started = await runtime.start(0)
     expect(started.ok).toBe(true)
@@ -72,7 +86,7 @@ describe('班内同步运行时（ADR-011）', () => {
   })
 
   it('D-5：第二个自称班长的配对被拒；连续错码 5 次锁定一分钟', () => {
-    const runtime = createSyncRuntime({ dir: 'C:/tmp', deviceId: 'hub' })
+    const runtime = createSyncRuntime({ dir: 'C:/tmp', fs: makeFs(), deviceId: 'hub' })
     runtime.init({ classId: 'cls_1', name: '班长机', isMonitor: true })
     const { code } = runtime.generatePairCodeNow()
 
@@ -89,7 +103,7 @@ describe('班内同步运行时（ADR-011）', () => {
   })
 
   it('A-3b-2：接管申请可确认，确认后申请方会话标为主节点', () => {
-    const runtime = createSyncRuntime({ dir: 'C:/tmp', deviceId: 'hub', now: () => '2026-10-30T00:00:00.000Z' })
+    const runtime = createSyncRuntime({ dir: 'C:/tmp', fs: makeFs(), deviceId: 'hub', now: () => '2026-10-30T00:00:00.000Z' })
     runtime.init({ classId: 'cls_1', name: '主节点机', isMonitor: true })
     const { code } = runtime.generatePairCodeNow()
     expect(runtime.pair({ deviceId: 'dev-a', classId: 'cls_1', name: '副节点A', pairCode: code }).ok).toBe(true)

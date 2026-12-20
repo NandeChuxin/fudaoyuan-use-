@@ -28,8 +28,10 @@ describe('演示数据轻量状态', () => {
       'logs', 'conversations', 'drafts',
       // 班务公开、任务收集与申请审批是"用户自己往里写"的内容，演示时只清空、不造样例。
       'announcements', 'taskCollections', 'taskSubmissions', 'applications', 'applicationSteps',
-      'majorScores',
-      'materials'
+      'majorScores', 'majorZongce',
+      'materials',
+      // 综测申报周期/配置/学生申报是用户自己写的业务数据，演示时只清空。
+      'zongcePeriods', 'zongceConfigs', 'zongceDeclarations'
     ])
     expect(DEMO_COLLECTION_PARTITION.generatedObjects).toEqual(['settings', 'seatPlan'])
     expect(DEMO_COLLECTION_PARTITION.clearedObjects).toEqual(['custom', 'syncState', 'cryptoVault'])

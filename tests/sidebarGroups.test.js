@@ -48,6 +48,7 @@ import '../src/renderer/src/domains/cadre-collab/domain'
 import '../src/renderer/src/domains/cadre-appointments/domain'
 import '../src/renderer/src/domains/system-admin/domain'
 import '../src/renderer/src/domains/zongce-mine/domain'
+import '../src/renderer/src/domains/zongce-review/domain'
 import '../src/renderer/src/domains/reviews/domain'
 
 /**
@@ -152,7 +153,9 @@ describe('双产品 edition 过滤', () => {
     // Q-2：辅导员专属栏目从班委端移除（数据保留，仅不可见）。
     // 班级画像（P3-3）是跨班汇总看板，班委端是单班工作区，同样仅辅导员可见。
     // B（2026-11-02）：毕业生就业（毕业生去向）同样仅辅导员端可见。
-    const counselorOnly = ['talks', 'pcontact', 'alumni', 'class-profile', 'graduate', 'cadre-appointments', 'system-admin']
+    // 综测审核（zongce-review）仅辅导员端：班委端由 MyZongce 初审入口承载，
+    // 学习委员不拥有成绩/综测导入与审核权限。
+    const counselorOnly = ['talks', 'pcontact', 'alumni', 'class-profile', 'graduate', 'cadre-appointments', 'system-admin', 'zongce-review']
     expect(cadre).toEqual(expect.arrayContaining(counselor.filter(id => !counselorOnly.includes(id))))
     expect(counselor).toEqual(expect.arrayContaining(counselorOnly))
     // C-6：班委协作域收敛为「班内协作」；交接导出隐藏侧栏但域仍注册。

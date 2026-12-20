@@ -288,7 +288,11 @@ export function buildLargeWorkspace(options = {}) {
     reviewRounds: [],
     partyMeetings: [],
     majorScores: [],
+    majorZongce: [],
     materials: [],
+    zongcePeriods: [],
+    zongceConfigs: [],
+    zongceDeclarations: [],
     cryptoVault: {},
     settings: {
       userName: '测试辅导员',
