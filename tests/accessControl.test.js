@@ -217,3 +217,45 @@ describe.skipIf(!cadreBuild)('命令面板检索口径（S1-1，集合→模块�
     expect(canAccessDomain(COLLECTION_TO_MODULE.tasks)).toBe(true)
   })
 })
+
+describe.skipIf(!cadreBuild)('命令面板检索口径（S1-1，集合→模块换算与矩阵一致）', () => {
+  it('命令面板涉及的集合都有「集合→模块」映射，检索按矩阵过滤不误放行', () => {
+    // 这些是 CommandPalette CONTENT_SEARCH_SOURCES 里的集合 key，必须都能换算成模块 id，
+    // 否则内容检索会 fallback 到 `|| sourceKey`，因同名巧合或缺失映射误判放行。
+    const searchKeys = [
+      'courses', 'talks', 'tasks', 'node', 'scores', 'attendance', 'dorm', 'leave',
+      'pcontact', 'stay', 'discipline', 'warnhelp', 'finance', 'honor', 'comp',
+      'comp_awards', 'comp_works', 'party', 'org', 'focus', 'psych', 'meeting',
+      'safety', 'timetable', 'graduate', 'alumni', 'policy', 'feedItems', 'logs',
+      'reviewRounds', 'workSummaries', 'attachments', 'majorScores'
+    ]
+    for (const key of searchKeys) {
+      expect(COLLECTION_TO_MODULE[key], key).toBeTruthy()
+    }
+  })
+
+  it('敏感/仅导员模块经换算后对 student 与学生职务矩阵一致拦截', () => {
+    beSession({ role: 'student', studentNo: '2024099' })
+    for (const key of ['talks', 'scores', 'attendance', 'dorm', 'leave', 'finance', 'discipline', 'pcontact', 'focus', 'psych', 'warnhelp']) {
+      expect(canAccessDomain(COLLECTION_TO_MODULE[key]), `${key} → ${COLLECTION_TO_MODULE[key]}`).toBe(false)
+    }
+    // 公开档（学生可读）经换算后放行
+    for (const key of ['meeting', 'timetable', 'honor', 'org', 'policy', 'feedItems']) {
+      expect(canAccessDomain(COLLECTION_TO_MODULE[key]), `${key} → ${COLLECTION_TO_MODULE[key]}`).toBe(true)
+    }
+  })
+
+  it('心理委员只搜得到心理，搜不到成绩/宿舍', () => {
+    beSession({ role: 'cadre', position: '心理委员', studentNo: '2024003' })
+    expect(canAccessDomain(COLLECTION_TO_MODULE.psych)).toBe(true)
+    expect(canAccessDomain(COLLECTION_TO_MODULE.scores)).toBe(false)
+    expect(canAccessDomain(COLLECTION_TO_MODULE.dorm)).toBe(false)
+  })
+
+  it('普通班委（无职务限定）搜不到心理/成绩，只搜得到班干部通用模块', () => {
+    beSession({ role: 'cadre', position: '体育委员', studentNo: '2024006' })
+    expect(canAccessDomain(COLLECTION_TO_MODULE.psych)).toBe(false)
+    expect(canAccessDomain(COLLECTION_TO_MODULE.scores)).toBe(false)
+    expect(canAccessDomain(COLLECTION_TO_MODULE.tasks)).toBe(true)
+  })
+})
