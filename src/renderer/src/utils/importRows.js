@@ -138,25 +138,30 @@ function prepareRow(raw, sheet, students, settings) {
   const list = students || []
   const sameName = nm ? list.filter(s => s.name === nm) : []
   let hit = no ? list.find(s => text(s.studentNo) === no) : null
+  // 需求三 ③：同名多人在名单里时，用行内班级列在名单中做范围消歧 —— 班级能把
+  // 同名收敛到唯一一个人才认；收敛不了仍宁可跳过，不猜第一个。
+  const rowClass = text(record.class || record.className || raw?.class || raw?.className)
   // 学号对不上、但姓名在名单里唯一 —— 认这个人（学号常被 Excel 读成科学计数法/掉了前导零，
   // 而死认学号会把整份表判成"全都查无此人"）。同名不止一个时绝不猜，宁可跳过。
   if (!hit && sameName.length === 1) hit = sameName[0]
+  if (!hit && sameName.length > 1 && rowClass) {
+    const inClass = sameName.filter(s => text(s.class) === rowClass)
+    if (inClass.length === 1) hit = inClass[0]
+  }
   if (!hit) {
-    // 综测这类表允许「名单里暂时没有这个人、但行里带了班级」时落库：
-    // 班级来自上传的表格本身，不该因为少建了该班的名单/学业成绩就把整行丢弃
-    // （否则「只上传了二班综测」时二班的综测成绩一条都写不进去、成绩页也看不到）。
-    // 只放开有明确班级的行；既没学号/姓名又没班级的，仍然拒收。
-    if (sheet?.allowOrphanWhenClassed) {
-      const cls = text(record.className || record.class)
-      if (nm && cls) {
-        record.studentName = nm
-        delete record.studentNo
-        return { record }
-      }
-    }
     if (no) return { error: `学号 ${no} 不在学生名单里` }
     if (sameName.length > 1) return { error: `学生名单里有 ${sameName.length} 个「${nm}」，请改用学号` }
     return { error: `学生名单里找不到「${nm}」` }
+  }
+
+  // 需求三 ④：学号与姓名指向不同学生时拦截冲突，不静默按学号导入、也不覆盖姓名。
+  // 只有「姓名在名单里确实对应另一个学号」才算冲突；姓名只是写法/空格/错别字时
+  // （名单里查无此名）仍按学号认人，与「学号是主键」的既有口径一致。
+  if (no && nm && nm !== hit.name) {
+    const nameHit = list.find(s => s.name === nm && text(s.studentNo) !== no)
+    if (nameHit) {
+      return { error: `学号 ${no}（${hit.name}）与姓名「${nm}」（${nameHit.name}）指向不同学生，已拦截` }
+    }
   }
 
   // B3-2 拦截规则 ①：已毕业学生不再导入新记录（历史记录仍可查看/导出）。
@@ -165,7 +170,6 @@ function prepareRow(raw, sheet, students, settings) {
   }
   // B3-2 拦截规则 ②：错班拦截 —— 文件里写了班级却与名单中该生所在班级不一致，
   // 宁可拦下让用户核对，也不把 A 班的记录挂到 B 班口径里。
-  const rowClass = text(record.class || record.className || raw?.class || raw?.className)
   const hitClass = text(hit.class)
   if (rowClass && hitClass && rowClass !== hitClass) {
     return { error: `班级「${rowClass}」与名单中 ${hit.name} 所在班级「${hitClass}」不一致（错班），已拦截` }

@@ -87,6 +87,50 @@ describe('成绩导入：认人', () => {
     expect(stat.skippedRows[0].reason).toContain('2 个「张三」')
   })
 
+  it('需求三③：同名多人在表内班级列范围内消歧（班级收敛到唯一才认）', () => {
+    const dup = [
+      { id: 'stu_1', studentNo: '2024001', name: '张三', class: '计科1班' },
+      { id: 'stu_9', studentNo: '2024010', name: '张三', class: '计科2班' }
+    ]
+    const scores = []
+    const stat = mergeRows(scores, rowsOf('学号,姓名,班级,考试名称,科目,分数',
+      ',张三,计科2班,期末考试,高等数学,86').rows,
+      { sheet: SHEET, students: dup, detail: true })
+    expect(stat).toMatchObject({ added: 1, skipped: 0 })
+    expect(scores[0].studentId).toBe('stu_9')
+    expect(scores[0].studentName).toBe('张三')
+  })
+
+  it('需求三③：同名且班级列也收敛不了时仍跳过，不猜第一个', () => {
+    const dup = [
+      { id: 'stu_1', studentNo: '2024001', name: '张三', class: '计科1班' },
+      { id: 'stu_9', studentNo: '2024010', name: '张三', class: '计科2班' }
+    ]
+    const scores = []
+    const stat = mergeRows(scores, rowsOf('学号,姓名,班级,考试名称,科目,分数',
+      ',张三,计科3班,期末考试,高等数学,86').rows,
+      { sheet: SHEET, students: dup, detail: true })
+    expect(stat).toMatchObject({ added: 0, skipped: 1 })
+    expect(stat.skippedRows[0].reason).toContain('2 个「张三」')
+  })
+
+  it('需求三④：学号与姓名指向不同学生 → 拦截冲突，不静默按学号导入', () => {
+    const scores = []
+    const stat = mergeRows(scores, rowsOf(HEAD, '2024001,李四,期末考试,高等数学,86').rows,
+      { sheet: SHEET, students: STUDENTS, detail: true })
+    expect(stat).toMatchObject({ added: 0, skipped: 1 })
+    expect(scores).toHaveLength(0)
+    expect(stat.skippedRows[0].reason).toContain('指向不同学生')
+  })
+
+  it('需求三④：姓名只是写法不同（名单里查无此名）仍按学号认人，不算冲突', () => {
+    const scores = []
+    const stat = mergeRows(scores, rowsOf(HEAD, '2024001,张 三,期末考试,高等数学,86').rows,
+      { sheet: SHEET, students: STUDENTS, detail: true })
+    expect(stat).toMatchObject({ added: 1, skipped: 0 })
+    expect(scores[0].studentId).toBe('stu_1')
+  })
+
   it('学生名单里查无此人 → 跳过，不留一条没有主人的成绩', () => {
     const scores = []
     const stat = mergeRows(scores, rowsOf(HEAD, '2024099,赵六,期末考试,高等数学,86').rows,

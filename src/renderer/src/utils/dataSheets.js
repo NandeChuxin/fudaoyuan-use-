@@ -1381,10 +1381,10 @@ export const DATA_SHEETS = {
     fields: RECORD_EDITOR_FIELDS.zongce.fields,
     aliases: ZONGCE_ALIASES,
     student: true,
-    // 综测成绩允许「名单里还没有这个学生、但行里带了班级」时落库：
-    // 班级来自上传表格本身，不因为少建了该班的名单/学业成绩就把整行综测丢掉
-    // （这正是「只上传了二班综测」时二班综测成绩看不到的根因之一）。
-    allowOrphanWhenClassed: true,
+    // 需求三：以已导入学生名单为准，不产生无主人记录。名单里对不上的人，逐行在
+    // 导入预览里显示为跳过（学号/姓名查无此人、同名请改用学号），而不是静默落一条
+    // 没有主人的综测记录（旧 allowOrphanWhenClassed 会留下"名单里查无此人"的孤儿）。
+    // 「只上传了某班综测、还没建名单」的场景由导入侧"名单为空请先补名单"提示承接。
     key: ['studentName', 'term'],
     keyAll: true,
     normalize: normalizeZongce,

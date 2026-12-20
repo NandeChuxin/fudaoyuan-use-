@@ -164,16 +164,68 @@ export function createActions({
     let restored = 0
     let missing = 0
     const collections = []
-    for (const job of prepared) {
-      const r = undoImportMerge(job.target.value, job.journal)
-      removed += r.removed
-      restored += r.restored
-      missing += r.missing
-      if (r.removed || r.restored) {
-        collections.push(job.collection)
-        markDirty(job.part)
+    const mutations = typeof getMutations === 'function' ? getMutations() : null
+
+    if (mutations && typeof mutations.applyBatch === 'function') {
+      // 需求八：撤销也走统一 mutation —— 新增的删掉、被覆盖的字段级还原（含删掉导入后
+      // 多出来的键），每条恢复/删除都产生 operationId/revision/审计/outbox，不再直接改数组。
+      const operations = []
+      const touchedCollections = new Set()
+      for (const job of prepared) {
+        const targetList = job.target.value
+        const journal = job.journal || {}
+        const present = new Set(
+          targetList.filter((/** @type {any} */ r) => r && r.id != null).map((/** @type {any} */ r) => String(r.id))
+        )
+        for (const id of journal.addedIds || []) {
+          if (present.has(String(id))) {
+            operations.push({ type: 'delete', collection: job.collection, id: String(id), reason: '撤销导入' })
+            removed++
+            touchedCollections.add(job.collection)
+          } else {
+            missing++
+          }
+        }
+        for (const uu of journal.updated || []) {
+          const cur = targetList.find((/** @type {any} */ r) => r && String(r.id) === String(uu && uu.id))
+          if (!cur || !uu.before || typeof uu.before !== 'object') { missing++; continue }
+          const patch = {}
+          const removeFields = []
+          for (const key of Object.keys(uu.before)) {
+            if (key === 'id' || key === 'createdAt' || key === 'revision') continue
+            patch[key] = uu.before[key]
+          }
+          for (const key of Object.keys(cur)) {
+            if (key === 'id' || key === 'createdAt' || key === 'revision') continue
+            if (!(key in uu.before)) removeFields.push(key)
+          }
+          operations.push({ type: 'update', collection: job.collection, id: String(uu.id), patch, removeFields, reason: '撤销导入' })
+          restored++
+          touchedCollections.add(job.collection)
+        }
+      }
+      if (operations.length) {
+        const applied = mutations.applyBatch(operations, { reason: '撤销导入', notifyAudit: false, continueOnError: true })
+        if (!applied || !applied.ok) {
+          return { ok: false, reason: (applied && applied.conflict && applied.conflict.message) || '撤销失败' }
+        }
+        if (Array.isArray(applied.skipped)) missing += applied.skipped.length
+      }
+      collections.push(...touchedCollections)
+    } else {
+      // 无 mutation 服务时退回旧路径（测试/降级环境仍能按台账直接回退）。
+      for (const job of prepared) {
+        const r = undoImportMerge(job.target.value, job.journal)
+        removed += r.removed
+        restored += r.restored
+        missing += r.missing
+        if (r.removed || r.restored) {
+          collections.push(job.collection)
+          markDirty(job.part)
+        }
       }
     }
+
     if (!removed && !restored) {
       return {
         ok: false,

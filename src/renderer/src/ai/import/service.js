@@ -290,12 +290,16 @@ function injectMajorZongceClasses(table, selected, students) {
   const outHeaders = hasClassColumn ? [...headers] : [...headers, '班级']
   const outRows = []
   const outLines = []
+  // 需求三：被丢弃的行（未匹配/同名跨班/班级不在范围）显式记录行号与原因，由调用方
+  // 并入预览的 skippedRows —— 不再静默消失。
+  const dropped = []
   ;(rows || []).forEach((row, i) => {
     const cells = (row || []).map((/** @type {any} */ v) => String(v ?? '').trim())
     const line = lines[i] ?? i + 2
     if (hasClassColumn) {
       const cls = cells[classIdx]
       if (selected.has(cls)) { outRows.push(cells); outLines.push(line) }
+      else dropped.push({ line, reason: `班级「${cls || '—'}」不在本次勾选范围内` })
       return
     }
     // 无班级列：按学号 → 姓名反查
@@ -306,16 +310,24 @@ function injectMajorZongceClasses(table, selected, students) {
       const s = byName.get(nm)
       const cls = String(s.class || '').trim()
       if (cls && selected.has(cls)) { outRows.push([...cells, cls]); outLines.push(line) }
+      else dropped.push({ line, reason: `姓名「${nm}」所在班级不在本次勾选范围内` })
       return
     }
     if (hit) {
       const cls = String(hit.class || '').trim()
       if (cls && selected.has(cls)) { outRows.push([...cells, cls]); outLines.push(line) }
+      else dropped.push({ line, reason: `学号 ${no || '—'}（${hit.name}）所在班级不在本次勾选范围内` })
+      return
     }
-    // 未匹配 / 同名跨班 / 班级不在范围：丢弃（planRows 不感知，交给上层统计跳过）
+    // 学号没找到、姓名也没有唯一命中：区分「同名跨班」与「查无此人」给出原因。
+    if (nm && (nameCount.get(nm) || 0) > 1) {
+      dropped.push({ line, reason: `姓名「${nm}」在名单里有多个同名，无法确定班级` })
+    } else {
+      dropped.push({ line, reason: `学号 ${no || '—'} / 姓名 ${nm || '—'} 在名单里没找到` })
+    }
   })
 
-  return { headers: outHeaders, rows: outRows, lines: outLines }
+  return { headers: outHeaders, rows: outRows, lines: outLines, dropped }
 }
 
 /**
@@ -642,6 +654,14 @@ function computeEntryDraft(entry) {
   const students = (scoped && scoped.students) || store.students || []
   const existingRecords = (store[collection] && Array.isArray(store[collection])) ? store[collection] : []
 
+  // 需求三：以已导入名单为准。挂学生 / 跨班综测的集合在名单为空时明确提示先补名单，
+  // 而不是逐行报「查无此人」或静默产生无主人记录。
+  const collectionSheet = getSheet(collection)
+  const needsStudents = !!collectionSheet && (collectionSheet.student === true || collection === 'majorZongce')
+  if (needsStudents && !students.length) {
+    return deniedDraft({ collection, fileName: entry.fileName, totalRows, reason: '学生名单为空，请先在「学生」里导入名单，再导入本表' })
+  }
+
   // 专业综测（majorZongce）：先按班级范围决定「本次处理哪些班」，再走宽表/长表识别。
   // 规则（用户 2026-12 明确）：先识别表格班级；识别不出、或覆盖班级多于可管理班级时，
   // 不自行假设、不整表处理，先问要导入哪几个班；确认后只筛这些班，忽略其余班。
@@ -679,9 +699,12 @@ function computeEntryDraft(entry) {
   // 专业综测选定班级后：按学生姓名反查其所学班级，为每行注入 className，并只保留
   // 落在勾选范围内的学生（未勾选班级 / 姓名匹配不到 / 同名跨班的行进 skippedRows 说明）。
   let importTable = table
+  let mjzDropped = []
   if (collection === 'majorZongce' && Array.isArray(entry.classes)) {
     const selected = new Set(entry.classes.map((/** @type {any} */ c) => String(c)))
-    importTable = injectMajorZongceClasses(table, selected, students)
+    const injected = injectMajorZongceClasses(table, selected, students)
+    importTable = injected
+    mjzDropped = injected.dropped || []
   }
 
   const draft = buildImportPlan({
@@ -697,6 +720,13 @@ function computeEntryDraft(entry) {
     content: entry.content,
     allowMaterial: true
   })
+
+  // 需求三：专业综测反查时被丢弃的行（未匹配/同名跨班/班级不在范围）显式并入预览的
+  // skippedRows，用户能逐行看到「为什么没导入」，而不是静默消失。
+  if (mjzDropped && mjzDropped.length) {
+    draft.skippedRows = [...(draft.skippedRows || []), ...mjzDropped]
+    if (draft.stats) draft.stats.skipped = Number(draft.stats.skipped || 0) + mjzDropped.length
+  }
 
   if (draft.kind === 'ready' && !isElectron()) {
     draft.summary += ' 当前为浏览器预览模式，无法创建导入前恢复点；正式使用请用桌面版。'

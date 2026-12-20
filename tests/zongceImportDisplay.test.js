@@ -61,9 +61,9 @@ describe('综测成绩导入与显示', () => {
     expect(stat.skippedRows?.[0]?.reason).toContain('没有总分')
   })
 
-  it('多班综测：二班学生不在名单里、但带了班级列，照常落库并保留班级', () => {
+  it('多班综测：二班学生不在名单里 → 不再落无主记录，逐行提示跳过', () => {
     const sheet = getSheet('zongce')
-    // 名单里只有计算机1班的张三/李四；二班的王五不在名单里，需要靠班级列落库
+    // 名单里只有计算机1班的张三/李四；二班的王五不在名单里
     const csv = [
       '班级,姓名,学期,总分',
       '计算机1班,张三,2025-2026学年第一学期,86',
@@ -77,16 +77,18 @@ describe('综测成绩导入与显示', () => {
     const stat = mergeRows(target, mapped.rows, {
       sheet, students, settings: {}, detail: true, lines: mapped.lines
     })
-    // 二班的王五不在名单里，但因为带了班级，不再整行丢弃
-    expect(stat.skipped).toBe(0)
-    expect(stat.added).toBe(2)
-    const wangwu = target.find((/** @type {any} */ t) => t.studentName === '王五')
-    expect(wangwu).toBeTruthy()
-    expect(wangwu.className).toBe('计算机2班')
-    // 取数链：按姓名仍能读到王五的总分（成绩页「综测成绩」据此出数）
+    // 需求三：以名单为准。张三在名单里照常落库并保留班级；王五不在名单里 → 跳过并说明
+    // 原因，不再静默落一条没有主人的综测记录（名单覆盖不全时由导入侧提示先补名单）。
+    expect(stat.added).toBe(1)
+    expect(stat.skipped).toBe(1)
+    expect(stat.skippedRows?.[0]?.reason).toContain('王五')
+    const zhangsan = target.find((/** @type {any} */ t) => t.studentName === '张三')
+    expect(zhangsan).toBeTruthy()
+    expect(zhangsan.className).toBe('计算机1班')
+    // 取数链：张三的总分仍能读到；王五不再有对应记录（不产生无主人数据）
     const metrics = makeZongceMetrics(buildZongceIndex(target))
-    expect(metrics.totalFor('王五', '')).toBe(92)
     expect(metrics.totalFor('张三', '')).toBe(86)
+    expect(target.some((/** @type {any} */ t) => t.studentName === '王五')).toBe(false)
   })
 
   it('没有姓名也没有班级的行仍然拒收（不产生无主记录）', () => {

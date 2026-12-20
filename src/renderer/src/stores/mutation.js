@@ -10,6 +10,7 @@ import { buildLogEntry } from '../utils/operationLog'
  *   id?: string,
  *   record?: BusinessRecord,
  *   patch?: BusinessRecord,
+ *   removeFields?: string[],
  *   expectedRevision?: number,
  *   versionId?: string,
  *   operationId?: string,
@@ -684,7 +685,13 @@ export function createMutationService(options) {
 
     const patch = /** @type {BusinessRecord} */ (input.patch)
     const changedFields = Object.keys(patch).filter(key => !sameScalar(hit.record[key], patch[key]))
-    if (!changedFields.length) {
+    // 撤销导入需要「字段级还原」：把导入后多出来的键删掉（patch 只能改值、不能表达删除）。
+    // removeFields 由调用方（撤销导入的 applyBatch）给出，只删业务键，不动 id/createdAt/revision。
+    const removeFields = Array.isArray(input.removeFields)
+      ? input.removeFields.filter(key =>
+          typeof key === 'string' && key !== 'id' && key !== 'createdAt' && key !== 'revision' && key in hit.record)
+      : []
+    if (!changedFields.length && !removeFields.length) {
       return {
         result: {
           ok: true,
@@ -703,6 +710,7 @@ export function createMutationService(options) {
     const operationId = operationIdOf(input)
     const nextRevision = currentRevision + 1
     for (const key of changedFields) hit.record[key] = clone(patch[key])
+    for (const key of removeFields) delete hit.record[key]
     hit.record.revision = nextRevision
     const after = clone(hit.record)
     const auditEntry = buildAudit({

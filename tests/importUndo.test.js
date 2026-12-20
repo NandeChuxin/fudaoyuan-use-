@@ -188,7 +188,11 @@ describe('C · store.restoreImport：日志页那条路', () => {
     expect(r.ok).toBe(true)
     expect(r.removed).toBe(1)
     expect(r.restored).toBe(1)
-    expect(store.students).toEqual([{ id: 's1', name: '张三', studentNo: '2024001' }])
+    // 需求八：撤销也走 mutation，被还原的记录会带 revision（新一次写入的流水）；字段级
+    // 还原 —— 导入新加的 class 被删掉，回到导入前。
+    expect(store.students).toHaveLength(1)
+    expect(store.students[0]).toMatchObject({ id: 's1', name: '张三', studentNo: '2024001' })
+    expect('class' in store.students[0]).toBe(false)
     expect(store.logs.find(l => l.id === logId).restoredAt).toBeTruthy()
     // 回退本身也留下一笔"恢复"，不然"导了又撤"在日志里看不出发生过什么
     expect(store.logs[0].action).toBe('恢复')
