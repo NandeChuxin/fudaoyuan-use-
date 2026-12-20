@@ -199,6 +199,22 @@ describe('AI 文件导入服务：确认前不写库，确认后走 mutation + �
     expect(store.materials).toHaveLength(0)
   })
 
+  it('文档/图片作为「上传材料原样保存」提案（collection=materials）', () => {
+    const store = globalThis.__importStore
+    const { draft } = createImportProposal({
+      table: { headers: ['内容'], rows: [['获奖公示第一行'], ['第二行']], lines: [1, 2] },
+      fileName: '获奖公示扫描件.pdf',
+      userText: '',
+      collection: 'materials',
+      content: { fileType: 'pdf', sheetName: '获奖公示扫描件.pdf' }
+    })
+    expect(draft.collection).toBe('materials')
+    expect(draft.material).toBe(true)
+    expect(draft.kind).toBe('ready')
+    // 确认前不写库
+    expect(store.materials).toHaveLength(0)
+  })
+
   it('JSON 记录数组可转成同构表格复用导入链路', () => {
     const t = tableFromObjects([{ 楼栋: '1号楼', 宿舍号: '302', 姓名: '张伟' }])
     expect(t.headers).toEqual(['楼栋', '宿舍号', '姓名'])

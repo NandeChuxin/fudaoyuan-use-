@@ -1,6 +1,7 @@
 // @ts-check
 import { reactive } from 'vue'
 import { readTable } from '../../utils/importer'
+import { readImportFile } from '../../utils/importFileReader'
 import { buildRecognitionReport } from '../recognition/report'
 import { llmGenerate } from '../../utils/llmClient'
 import { useAppStore } from '../../stores/appStore'
@@ -159,6 +160,7 @@ export async function uploadImportFile(file, opts = {}) {
   if (note) inputText.value = ''
   try {
     let table
+    let documentProfile = null
     try {
       const t = await readTable(file)
       const rawLines = /** @type {any} */ (t).lines
@@ -167,34 +169,60 @@ export async function uploadImportFile(file, opts = {}) {
         rows: t.rows || [],
         lines: Array.isArray(rawLines) ? rawLines : []
       }
-    } catch (err) {
-      const reason = err && err.message ? err.message : '文件无法解析'
-      const text = `读取《${fileName}》失败：${reason}。没有改动任何数据。`
-      pushAssistant({ text, question: prompt })
-      persistConversation()
-      opts.scrollToBottom?.()
-      return { ok: false, reason: text }
+    } catch (firstErr) {
+      // readTable 不认（docx/pdf/图片/tsv/txt）：改走 readImportFile 的文档/文本分派。
+      try {
+        const profile = await readImportFile(file)
+        if (profile && profile.error) throw new Error(profile.error, { cause: firstErr })
+        if (profile && profile.parseMode === 'document') {
+          // 文档/图片：识别不出结构化表格 → 作为「上传材料原样保存」提案，文本按行转单列矩阵。
+          documentProfile = profile
+          const text = String(profile.textPreview || '')
+          const textRows = text
+            ? text.split(/\r?\n/).map((/** @type {string} */ l) => [l])
+            : [['（未提取到文本）']]
+          table = { headers: ['内容'], rows: textRows, lines: textRows.map((_, i) => i + 1) }
+        } else if (profile && profile.objects) {
+          table = tableFromObjects(profile.objects)
+        } else if (profile && Array.isArray(profile.sheets) && profile.sheets.length) {
+          const s = profile.sheets.find((/** @type {any} */ sh) => sh && !sh.empty) || profile.sheets[0]
+          table = s ? { headers: s.headers || [], rows: s.matrix || [], lines: s.lines || [] } : { headers: [], rows: [], lines: [] }
+        } else {
+          throw new Error('没有可读取的内容', { cause: firstErr })
+        }
+      } catch (secondErr) {
+        const reason = (secondErr && secondErr.message) || (firstErr && firstErr.message) || '文件无法解析'
+        const text = `读取《${fileName}》失败：${reason}。没有改动任何数据。`
+        pushAssistant({ text, question: prompt })
+        persistConversation()
+        opts.scrollToBottom?.()
+        return { ok: false, reason: text }
+      }
     }
 
     // 本地识别报告：复用同一份文件做画像/目标/字段识别（含本地模型语义建议），
     // 失败或降级都返回可用的 rule 引擎报告；识别结果只预填，不写库。
+    // 文档/图片走材料保存，不跑表格识别。
     let recognition = null
-    try {
-      recognition = await buildRecognitionReport(file, {
-        userText: note,
-        collection: String(opts.collection || ''),
-        runModel: async (prompt) => llmGenerate(prompt, { mode: 'structured', noThink: true })
-      })
-      if (!recognition || recognition.ok === false) recognition = null
-    } catch (_) {
-      recognition = null
+    if (!documentProfile) {
+      try {
+        recognition = await buildRecognitionReport(file, {
+          userText: note,
+          collection: String(opts.collection || ''),
+          runModel: async (prompt) => llmGenerate(prompt, { mode: 'structured', noThink: true })
+        })
+        if (!recognition || recognition.ok === false) recognition = null
+      } catch (_) {
+        recognition = null
+      }
     }
 
     const { id, draft } = createImportProposal({
       table,
       fileName,
       userText: note,
-      collection: String(opts.collection || ''),
+      collection: documentProfile ? 'materials' : String(opts.collection || ''),
+      content: documentProfile ? { fileType: String(documentProfile.ext || ''), sheetName: fileName } : {},
       recognition
     })
     const prop = toCardProp(id, draft)

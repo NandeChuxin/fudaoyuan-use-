@@ -25,7 +25,7 @@
         <strong>选择表格 / 文件</strong>
         <span>支持 xlsx / xls / csv / tsv / txt / json</span>
       </div>
-      <input ref="fileInput" class="ri-file" type="file" accept=".csv,.xlsx,.xls,.tsv,.txt,.json" @change="onFile" />
+      <input ref="fileInput" class="ri-file" type="file" accept=".csv,.xlsx,.xls,.tsv,.txt,.json,.docx,.pdf,.png,.jpg,.jpeg,.webp,.bmp" @change="onFile" />
     </div>
 
     <!-- 阶段 1+2：识别中 / 待确认 -->

@@ -111,7 +111,7 @@
           ref="importFileInput"
           class="chat-composer__file"
           type="file"
-          accept=".csv,.xlsx,.xls,.json"
+          accept=".csv,.xlsx,.xls,.json,.tsv,.txt,.docx,.pdf,.png,.jpg,.jpeg,.webp,.bmp"
           @change="onImportFileChange"
         />
         <el-input

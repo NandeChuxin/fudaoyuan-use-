@@ -252,6 +252,21 @@
 
 范围调整：P1 原计划中的「单班 zongce 拆学期列（4.3b）」**顺延**——单班综测宽表（第一/第二学期两列）频率低，且 majorZongce 路径已覆盖跨班宽表拆分；可在 P2/P3 收尾时按需补（复用 `asMajorZongceWide`/`parseMajorZongceWide`）。
 
+### P2（文件类型接线）—— 已完成（2026-12-20）
+
+改动文件与内容：
+
+1. `components/ai/AiChatPanel.vue` / `components/import/RecognitionImportDialog.vue`：上传 accept 追加 `.docx,.pdf,.png,.jpg,.jpeg,.webp,.bmp,.tsv,.txt`。
+2. `ai/session/fileImports.js` `uploadImportFile`：`readTable` 不认的文件（docx/pdf/图片/tsv/txt）改走 `readImportFile`；文档/图片（parseMode=document）以 `collection='materials'` + 文本按行转单列矩阵，产出「上传材料原样保存」提案（复用现有 `materialPlan`，不新建导入器）；表格/JSON 行为不变。
+3. `utils/xlsxTable.js` `xlsxBufferToTable`：复用 `fillMergedHeaders` 回填合并单元格大类（手动导入路径，与 AI 画像路径同一份实现）。
+
+范围调整：P2 原计划中的「多张图片是否同一份询问（1.3）」与「图片/文档内容参与模块推荐（5.1 的 contentText 入参）」**顺延到 P3**——内容参与推荐与公示类性质判断（5.3）同源（都基于 `profile.textPreview`/文档正文），在 P3 一起做更内聚；多图合并属于确认卡交互，也在 P3。
+
+测试证据：
+
+- 新增：`tests/aiFileImportService.test.js`（文档/图片 → materials 提案，确认前不写库）。
+- 回归通过：`xlsxTable/importer/headerDetect/aiFileImport/fileProfile` 等 61+ 项；`npx tsc`、`eslint` 通过。
+
 ---
 
 ## 8. 明确不做 / 边界

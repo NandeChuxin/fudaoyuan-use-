@@ -6,6 +6,7 @@
 // @ts-check —— 这个文件参与 `npm run typecheck`（见 tsconfig.json 的说明）
 
 import { matrixToTable } from './headerDetect'
+import { fillMergedHeaders } from './fileProfile'
 
 /**
  * Excel 原始表格解析的纯函数核（G-9）。
@@ -85,9 +86,13 @@ export function xlsxBufferToTable(XLSX, buffer) {
   if (data.length < 2) return { headers: [], rows: [], lines: [] }
 
   /** @type {any[][]} */
-  const matrix = data.map(/** @param {any} row */ row =>
+  const rawMatrix = data.map(/** @param {any} row */ row =>
     (Array.isArray(row) ? row : []).map(xlsxCellValue)
   )
+  // 合并单元格大类回填（需求二）：把 !merges 的左上值回填到空白子列，表头「大类-子列」
+  // 不再只靠上一行启发式硬拼；与 AI 画像路径（fileProfile.fillMergedHeaders）同一份实现。
+  const merges = Array.isArray(sheet['!merges']) ? sheet['!merges'] : []
+  const matrix = merges.length ? fillMergedHeaders(rawMatrix, merges) : rawMatrix
   // sheet 可能不从第 1 行开始（前面有空行/标题占位），lineOffset 让它报错行号仍指向原文件。
   let lineOffset = 0
   try {
