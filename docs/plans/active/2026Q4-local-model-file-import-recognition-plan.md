@@ -92,4 +92,11 @@ engine: 'rule'|'local-model'|'local-model+rule'；file{fileName,mime,ext,size,sh
 - 工作区无 .gguf 模型文件：模型适配器以注入假 runModel 完成单测；无模型时自动 engine=rule 降级（完整可用）。真实本地模型效果需本机装好模型后补验。
 - RecognitionImportDialog 目前展示识别报告与映射建议；遇缺关键列/需选范围等深层问答时如实提示改用内置智能体的逐列确认，未在对话框内展开完整逐列编辑。
 - 首期仅 xlsx/xls/csv/tsv/txt/json；PDF/图片 OCR 复用 docParser 属后续扩展。
+## 8. P1 实施记录（2026-12-20）
+
+- **P1-a 识别对话框 questions 循环**：RecognitionImportDialog 新增 draft/questions 可编辑区，按 select/multiselect/text 渲染 draft.questions，点「按此整理并预览」走 refineImportProposal 循环，到 kind==='ready' 出预览 + 确认导入；target.needsChoice 时选模块即重建提案。
+- **P1-b 未知列非静默**：mapColumns 标 ignored；未识别列（表头非空、无字段、未忽略）进入结果 warnings（「列 X 未识别，本次未导入」），忽略列留痕为「已按你的选择忽略列 X」；不再静默丢列。新增 tests/unrecognizedColumn.test.js。
+- **P1-c 映射记忆**：新增 utils/importMappingMemory.js（rawSignature 按归一化表头+类型、find/save/clear/memoryAsSuggestions），存 settings.importMappingMemory（additive、带 version、可关、仅建议不自动套用）；接入 recognition report（同集合+同签名查记忆 → fieldCandidates 的 memory 建议）。新增 tests/importMappingMemory.test.js。
+- **质量**：新文件补齐 JSDoc，全部 strict 干净并入棘轮（443→450）；P1 相关 82 项测试全绿；lint/typecheck/strict/build/bundle 均通过。
+
 

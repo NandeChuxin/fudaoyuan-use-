@@ -109,7 +109,10 @@ export function fieldCandidates(header, opts = {}) {
   return { header: h, candidates, recommended, needsConfirm }
 }
 
-/** 字段 label（复用 sheetFieldOptions，避免硬编码中文名）。 */
+/** 字段 label（复用 sheetFieldOptions，避免硬编码中文名）。
+ * @param {any} sheet
+ * @param {string} key
+ */
 function fieldLabel(sheet, key) {
   const hit = sheetFieldOptions(sheet).find(function (f) { return f.key === key })
   return hit ? hit.label : key

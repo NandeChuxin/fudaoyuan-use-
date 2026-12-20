@@ -704,7 +704,7 @@ export function createImportProposal({ table, fileName = '未命名文件', user
     fileName: String(fileName || '未命名文件'),
     userText: String(userText || ''),
     recognition: recognition && typeof recognition === 'object' ? recognition : null,
-    overrides: { columns: {}, defaultBuilding: '', memberNone: false },
+    overrides: { columns: {}, ignoredColumns: {}, defaultBuilding: '', memberNone: false },
     createdAt: Date.now()
   }
   queue.set(id, entry)
@@ -801,6 +801,23 @@ export function refineImportProposal(id, answers = []) {
         entry.overrides.columns[field] = idx
         if (field === 'members') entry.overrides.memberNone = false
       }
+      continue
+    }
+    if (key.startsWith('unknowncol:')) {
+      const idx = Number(key.slice('unknowncol:'.length))
+      if (!Number.isInteger(idx) || idx < 0) continue
+      entry.overrides.ignoredColumns = entry.overrides.ignoredColumns || {}
+      if (value === '__ignore__') {
+        // 忽略：留痕（key 为列下标，值记为该列表头，来自 entry.table.headers），不参与导入。
+        const headers = Array.isArray(entry.table && entry.table.headers) ? entry.table.headers : []
+        entry.overrides.ignoredColumns[idx] = String((headers[idx] ?? '')).trim() || `第 ${idx + 1} 列`
+        delete entry.overrides.columns[/** @type {string} */ (Object.keys(entry.overrides.columns).find((/** @type {string} */ f) => entry.overrides.columns[f] === idx) || '')]
+      } else if (typeof value === 'string' && value.startsWith('field:')) {
+        const field = value.slice('field:'.length)
+        entry.overrides.columns[field] = idx
+        delete entry.overrides.ignoredColumns[idx]
+      }
+      continue
     }
   }
   return computeEntryDraft(entry)

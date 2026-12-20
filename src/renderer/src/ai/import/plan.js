@@ -191,7 +191,8 @@ function mapColumns(sheet, table, settings, overrides) {
     idx,
     header: String(header ?? '').trim(),
     field: '',
-    method: ''
+    method: '',
+    ignored: false
   }))
 
   const forcedByField = new Map()
@@ -204,8 +205,18 @@ function mapColumns(sheet, table, settings, overrides) {
     forcedByIndex.set(idx, field)
   }
 
+  // 用户明确选「忽略」的列：标 ignored，不参与任何字段映射，也不进数据（结果里留痕）。
+  const ignored = (overrides && overrides.ignoredColumns && typeof overrides.ignoredColumns === 'object')
+    ? overrides.ignoredColumns
+    : {}
+  const ignoredIdx = new Set(Object.keys(ignored).map((/** @type {any} */ k) => Number(k)).filter((/** @type {any} */ n) => Number.isInteger(n) && n >= 0 && n < headers.length))
+
   const usedFields = new Set(forcedByField.keys())
   for (const col of columns) {
+    if (ignoredIdx.has(col.idx)) {
+      col.ignored = true
+      continue
+    }
     if (forcedByIndex.has(col.idx)) {
       col.field = forcedByIndex.get(col.idx)
       col.method = 'manual'
@@ -1052,6 +1063,18 @@ function buildGenericPlan({ sheet, table, fileName, overrides, students, existin
   if (!stats.validRows) summaryParts.push('没有可写入的新增或变更，本次不会改动现有数据。')
   else summaryParts.push('确认后才会写入；导入前会自动备份，可在操作日志或此卡片中整体撤销。')
 
+  // 忽略列留痕：用户明确选「忽略」的列，写进 warnings，导入报告里可见，不静默消失。
+  const ignoredHeaders = Object.values((overrides && overrides.ignoredColumns) || {}).filter(Boolean)
+  // 未识别列提示：表头非空、没认成任何字段、也未被忽略的列，如实列出，不再静默丢弃。
+  const unrecognizedHeaders = mappedInfo.columns
+    .filter((/** @type {any} */ c) => String(c.header || '').trim() && !c.field && !c.ignored)
+    .map((/** @type {any} */ c) => String(c.header).trim())
+  const warnings = []
+  for (const h of ignoredHeaders) warnings.push({ line: 0, message: `已按你的选择忽略列「${h}」，本次未导入` })
+  for (const h of unrecognizedHeaders) warnings.push({ line: 0, message: `列「${h}」未识别，本次未导入（可在识别报告里查看并重新映射）` })
+  if (ignoredHeaders.length) summaryParts.push(`已忽略 ${ignoredHeaders.length} 列（${ignoredHeaders.join('、')}）。`)
+  else if (unrecognizedHeaders.length) summaryParts.push(`有 ${unrecognizedHeaders.length} 列未识别（${unrecognizedHeaders.join('、')}），本次未导入。`)
+
   return {
     kind: stats.validRows > 0 ? 'ready' : 'invalid',
     collection: sheet.collection,
@@ -1063,7 +1086,7 @@ function buildGenericPlan({ sheet, table, fileName, overrides, students, existin
     questions: [],
     skippedRows,
     failures: skippedRows,
-    warnings: [],
+    warnings,
     changes,
     preparedRows,
     lines: mapped.lines,

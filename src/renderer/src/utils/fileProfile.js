@@ -213,7 +213,7 @@ export function textMatrixToSheet(rows, { name = 'Sheet1', index = 0, delimiter 
   let no = 0
   for (const line of rows || []) {
     no += 1
-    const cells = splitDelimited(String(line ?? ''), delimiter)
+    const cells = splitDelimited(String(line ?? ''), String(delimiter || ','))
     if (!cells.some((/** @type {any} */ v) => !isBlankCell(v))) {
       // 保留空行占位（行号连续），但空矩阵行也推进 lines 以便透视
     }
@@ -223,7 +223,10 @@ export function textMatrixToSheet(rows, { name = 'Sheet1', index = 0, delimiter 
   return { name, index, matrix, lines, merges: [] }
 }
 
-/** 按分隔符切一行（不处理引号内换行，CSV 复杂引号走既有 parseCsvLine）。 */
+/** 按分隔符切一行（不处理引号内换行，CSV 复杂引号走既有 parseCsvLine）。
+ * @param {string} line
+ * @param {string} delimiter
+ */
 function splitDelimited(line, delimiter) {
   const d = delimiter || ','
   if (d === ',') {

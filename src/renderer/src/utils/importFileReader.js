@@ -59,6 +59,7 @@ export async function readImportFile(file, opts = {}) {
   const sniffed = sniffKind(bytes)
   // xls 老格式暂走 xlsx 库（SheetJS 支持 .xls），zip 需结合扩展名区分 xlsx / docx。
   const kind = resolveKind(ext, sniffed)
+  /** @type {{ fileName: string, ext: string, size: number, bytes: Uint8Array, parseMode: string, kind: string, warnings: Array<{code:string, message:string}> }} */
   const base = { fileName: name, ext, size, bytes, parseMode: (kind === 'txt' || kind === 'md') ? 'document' : 'table', kind, warnings: [] }
   switch (kind) {
     case 'xlsx':
@@ -106,7 +107,9 @@ function resolveKind(ext, sniffed) {
   return sniffed === 'zip' ? 'xlsx' : ('unsupported')
 }
 
-/** 解析 xlsx/xls（走 SheetJS，复用 xlsxBufferToSheetInputs）。 */
+/** 解析 xlsx/xls（走 SheetJS，复用 xlsxBufferToSheetInputs）。
+ * @param {any} base
+ */
 async function readSpreadsheet(base) {
   try {
     const XLSX = await import('xlsx')
@@ -119,7 +122,9 @@ async function readSpreadsheet(base) {
   }
 }
 
-/** 探测 txt 的分隔符（逗号 vs 制表符），取第一行命中更多非空单元者。 */
+/** 探测 txt 的分隔符（逗号 vs 制表符），取第一行命中更多非空单元者。
+ * @param {string} text
+ */
 function sniffTextDelimiter(text) {
   const firstLine = (text.split(/\r?\n/).find((/** @type {any} */ l) => String(l || '').trim()) || '').trim()
   const comma = (firstLine.match(/,/g) || []).length
@@ -129,7 +134,10 @@ function sniffTextDelimiter(text) {
   return tab ? '\t' : ','
 }
 
-/** 统一的可读解析错误（隐藏底层英文堆栈，仅留一句原因）。 */
-function readableParseError(message, err) {
+/** 统一的可读解析错误（隐藏底层英文堆栈，仅留一句原因）。
+ * @param {string} message
+ * @param {any} _err
+ */
+function readableParseError(message, _err) {
   return message
 }

@@ -45,7 +45,7 @@
           <div class="ri-block__title">目标模块</div>
           <div v-if="report.target.needsChoice" class="ri-choice">
             <p class="ri-hint">系统不能唯一确定要导入到哪个模块，请选择：</p>
-            <el-radio-group v-model="chosenCollection">
+            <el-radio-group v-model="chosenCollection" @change="chooseCollection">
               <el-radio v-for="c in report.target.candidates" :key="c.collection" :value="c.collection" border class="ri-radio">
                 {{ c.label }}<span v-if="c.reasons.length" class="ri-radio__why"> · {{ c.reasons.join('；') }}</span>
               </el-radio>
@@ -78,6 +78,34 @@
           </el-table>
         </div>
 
+        <!-- 待确认问题（缺列/学期/模块等，逐项选择后按此整理） -->
+        <div v-if="draftQuestions.length" class="ri-block ri-questions">
+          <div class="ri-block__title">还需确认以下信息</div>
+          <p class="ri-hint">{{ draftSummary }}</p>
+          <div v-for="(q, qi) in draftQuestions" :key="q.key || qi" class="ri-q">
+            <label class="ri-q__label">{{ q.label }}</label>
+            <el-select v-if="q.type === 'multiselect'" v-model="q.value" multiple size="small" :placeholder="q.placeholder || '请选择'">
+              <el-option v-for="o in q.options" :key="o.value" :label="o.label" :value="o.value" />
+            </el-select>
+            <el-select v-else-if="q.type === 'select'" v-model="q.value" size="small" :placeholder="q.placeholder || '请选择'">
+              <el-option v-for="o in q.options" :key="o.value" :label="o.label" :value="o.value" />
+            </el-select>
+            <el-input v-else v-model="q.value" size="small" :placeholder="q.placeholder || ''" />
+          </div>
+          <div class="ri-q__actions">
+            <el-button type="primary" size="small" :loading="busy" :disabled="busy" @click="refine">按此整理并预览</el-button>
+          </div>
+        </div>
+
+        <!-- 预览统计（ready 时展示） -->
+        <div v-if="draft && draft.kind === 'ready' && draft.stats" class="ri-block">
+          <div class="ri-block__title">预览</div>
+          <p class="ri-hint">
+            新增 {{ draft.stats.added || 0 }} 条 · 更新 {{ draft.stats.updated || 0 }} 条
+            <template v-if="draft.stats.skipped"> · 跳过/失败 {{ draft.stats.skipped }} 行</template>
+          </p>
+        </div>
+
         <!-- 不确定点 -->
         <div v-if="report.uncertain.length" class="ri-uncertain">
           <span v-for="u in report.uncertain" :key="u.code">{{ u.message }}</span>
@@ -99,7 +127,7 @@
     <template #footer>
       <div class="ri-footer">
         <el-button @click="emit('update:modelValue', false)" :disabled="busy">取消</el-button>
-        <el-button v-if="stage === 'confirm'" type="primary" :disabled="!canConfirm" :loading="busy" @click="confirm">确认导入</el-button>
+        <el-button v-if="stage === 'confirm' && draft && draft.kind === 'ready'" type="primary" :disabled="!canConfirm" :loading="busy" @click="confirm">确认导入</el-button>
       </div>
     </template>
   </el-dialog>
@@ -109,7 +137,7 @@
 import { ref, computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import { buildRecognitionReport } from '../../ai/recognition'
-import { createImportProposal, confirmImportProposal, cancelImportProposal } from '../../ai/import/service'
+import { createImportProposal, confirmImportProposal, refineImportProposal } from '../../ai/import/service'
 import { llmGenerate } from '../../utils/llmClient'
 
 defineOptions({ name: 'RecognitionImportDialog' })
@@ -126,6 +154,8 @@ const doneText = ref('')
 const doneSkipped = ref('')
 const fileInput = ref(null)
 const proposalId = ref('')
+const draft = ref(null)
+const draftQuestions = ref([])
 
 const recommendedLabel = computed(() => {
   const r = report.value
@@ -137,9 +167,51 @@ const recommendedLabel = computed(() => {
 const canConfirm = computed(() => {
   const r = report.value
   if (!r) return false
+  if (draft.value && draft.value.kind !== 'ready') return false
   if (r.target && r.target.needsChoice) return !!chosenCollection.value
   return !!r.target && !!r.target.recommended
 })
+
+const draftSummary = computed(() => (draft.value && draft.value.summary) || '')
+
+/** 把一次 draft 的 questions 拷成可编辑数组（保持与 refineImportProposal 的 answers 约定一致）。 */
+function syncDraftQuestions(d) {
+  draft.value = d
+  draftQuestions.value = (d && Array.isArray(d.questions) ? d.questions : []).map((/** @type {any} */ q) => ({
+    key: q.key,
+    label: q.label,
+    type: q.type || 'text',
+    placeholder: q.placeholder || '',
+    options: (q.options || []).map((/** @type {any} */ o) => ({ value: String(o.value), label: String(o.label) })),
+    value: q.value != null ? q.value : ''
+  }))
+}
+
+/** 由画像矩阵重建 table（供提案流程）。 */
+function tableFromReport(r) {
+  const sheet = (r.sheets || []).find((/** @type {any} */ s) => s && !s.empty) || (r.sheets && r.sheets[0])
+  return sheet && Array.isArray(sheet.matrix)
+    ? { headers: sheet.headers || [], rows: sheet.matrix, lines: sheet.lines || [] }
+    : { headers: [], rows: [], lines: [] }
+}
+
+/** 生成提案（含识别报告预填），并把可能的 questions 同步到可编辑区。 */
+function prepareProposal() {
+  const r = report.value
+  if (!r) return null
+  const collection = r.target && r.target.needsChoice ? chosenCollection.value : (r.target && r.target.recommended)
+  if (!collection) return null
+  const table = tableFromReport(r)
+  const { id, draft: d } = createImportProposal({
+    table,
+    fileName: r.file && r.file.fileName ? r.file.fileName : fileName.value,
+    collection,
+    recognition: r
+  })
+  proposalId.value = id
+  syncDraftQuestions(d)
+  return collection
+}
 
 function targetLabel(t) {
   if (!t) return ''
@@ -149,6 +221,10 @@ function targetLabel(t) {
 }
 
 function chooseFile() { fileInput.value && fileInput.value.click() }
+
+function chooseCollection() {
+  if (report.value && report.value.target && report.value.target.needsChoice) prepareProposal()
+}
 
 async function onFile(ev) {
   const file = ev.target.files && ev.target.files[0]
@@ -170,10 +246,39 @@ async function onFile(ev) {
       report.value = r
       chosenCollection.value = r.target && r.target.recommended ? r.target.recommended : ''
       stage.value = 'confirm'
+      // 直接在识别阶段生成提案：目标唯一即进入 ready 预览；否则进入 questions 逐项确认。
+      if (r.target && r.target.recommended && !r.target.needsChoice) prepareProposal()
     }
   } catch (err) {
     error.value = (err && err.message) || '识别失败'
     stage.value = 'error'
+  } finally {
+    busy.value = false
+  }
+}
+
+/** 用户选了问题答案后再次整理：循环 refine 直到 kind==='ready'（或无可再答）。 */
+async function refine() {
+  const id = proposalId.value
+  if (!id || !draftQuestions.value.length) return
+  const answers = draftQuestions.value.map((/** @type {any} */ q) => ({ key: q.key, value: q.value }))
+  busy.value = true
+  try {
+    const d = refineImportProposal(id, answers)
+    if (!d) {
+      stage.value = 'error'
+      error.value = '这次导入提案已失效，请重新选择文件'
+      return
+    }
+    syncDraftQuestions(d)
+    if (d.kind === 'questions' && !d.questions.length) {
+      // 理论上到 ready，但若仍未决且无问题可答，如实提示。
+      stage.value = 'error'
+      error.value = d.summary || '缺少关键信息，暂时无法导入'
+    }
+  } catch (err) {
+    stage.value = 'error'
+    error.value = (err && err.message) || '整理失败'
   } finally {
     busy.value = false
   }
@@ -187,29 +292,23 @@ async function confirm() {
     ElMessage.warning('请先选择要导入的模块')
     return
   }
-  // 复用现有导入链路：从画像矩阵重建表格 → 提案 → 确认写入（含备份/映射/去重/撤销）。
+  // 若已选模块但尚未生成提案（needsChoice 分支），先建提案；有 questions 则回到整理态。
+  if (!draft.value) {
+    prepareProposal()
+  }
+  if (draft.value && draft.value.kind !== 'ready') {
+    if (draftQuestions.value.length) {
+      ElMessage.info('请先在上方「还需确认以下信息」里逐项填写，再点「按此整理并预览」')
+    } else {
+      stage.value = 'error'
+      error.value = draft.value.summary || '缺少关键信息，无法导入'
+    }
+    return
+  }
   busy.value = true
   stage.value = 'importing'
   try {
-    const sheet = (r.sheets || []).find((s) => s && !s.empty) || (r.sheets && r.sheets[0])
-    const table = sheet && Array.isArray(sheet.matrix)
-      ? { headers: sheet.headers || [], rows: sheet.matrix, lines: sheet.lines || [] }
-      : { headers: [], rows: [], lines: [] }
-    const { id, draft } = createImportProposal({
-      table,
-      fileName: r.file && r.file.fileName ? r.file.fileName : fileName.value,
-      collection,
-      recognition: r
-    })
-    proposalId.value = id
-    if (draft.kind !== 'ready') {
-      // 有未决问题（缺列/需选范围等）：这里不展开深层问答，如实提示请用内置智能体完成逐列确认。
-      cancelImportProposal(id)
-      stage.value = 'error'
-      error.value = draft.summary || '还需要补充关键信息，请改用内置智能体完成逐列映射'
-      return
-    }
-    const res = await confirmImportProposal(id)
+    const res = await confirmImportProposal(proposalId.value)
     if (res.ok) {
       const stats = res.stats || {}
       doneText.value = `已导入「${res.label || collection}」：新增 ${res.added || stats.added || 0} 条、更新 ${res.updated || stats.updated || 0} 条。`
@@ -236,6 +335,8 @@ function reset() {
   doneSkipped.value = ''
   chosenCollection.value = ''
   proposalId.value = ''
+  draft.value = null
+  draftQuestions.value = []
 }
 </script>
 
@@ -264,4 +365,9 @@ function reset() {
 .ri-uncertain { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid var(--warn-line); border-radius: var(--r-sm); background: var(--warn-soft); }
 .ri-uncertain span { font-size: 12px; color: var(--warn-ink); }
 .ri-footer { display: flex; justify-content: flex-end; gap: 8px; }
+.ri-questions { gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--card-2); }
+.ri-q { display: flex; align-items: center; gap: 10px; }
+.ri-q__label { flex: 0 0 180px; font-size: 12.5px; color: var(--text-2); }
+.ri-q .el-select, .ri-q .el-input { flex: 1; }
+.ri-q__actions { display: flex; justify-content: flex-end; }
 </style>

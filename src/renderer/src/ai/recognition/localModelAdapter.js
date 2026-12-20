@@ -16,7 +16,10 @@
  * 生产由调用方注入 utils/llmClient.llmGenerate(mode:'structured')。
  */
 
-/** 发送前对样例做脱敏摘要：只保留形态档位，不把可定位到学生的原文送出。 */
+/** 发送前对样例做脱敏摘要：只保留形态档位，不把可定位到学生的原文送出。
+ * @param {any[]} samples
+ * @param {string} inferredType
+ */
 function sanitizeSampleSummary(samples, inferredType) {
   const list = Array.isArray(samples) ? samples : []
   const has = list.length > 0
@@ -27,11 +30,12 @@ function sanitizeSampleSummary(samples, inferredType) {
   return avg >= 12 ? '长文本' : avg >= 6 ? '短文本' : '短词'
 }
 
+/** @param {any} input */
 export function buildSemanticPrompt(input) {
-  const cols = (input.columns || []).map(function (c) {
+  const cols = (input.columns || []).map(function (/** @type {any} */ c) {
     return '- 「' + String(c.header) + '」类型=' + String(c.inferredType || '未知') + ' 摘要=' + String(c.sampleSummary || '空')
   }).join('\n')
-  const fields = (input.fieldOptions || []).map(function (f) { return f.key + '(' + f.label + ')' }).join('、')
+  const fields = (input.fieldOptions || []).map(function (/** @type {any} */ f) { return f.key + '(' + f.label + ')' }).join('、')
   const parts = [
     '你是本地导入辅助。请判断下面每个表头列最可能是哪个业务字段、或是否为新字段、或应忽略。',
     '可映射字段：' + fields + '。',
@@ -44,6 +48,10 @@ export function buildSemanticPrompt(input) {
   return parts.join('\n')
 }
 
+/** @param {string} text
+ * @param {string[]} headers
+ * @param {string[]} knownFields
+ */
 export function validateSemanticOutput(text, headers, knownFields) {
   const s = String(text || '').trim()
   if (!s) return null
@@ -78,15 +86,19 @@ export function validateSemanticOutput(text, headers, knownFields) {
   return out
 }
 
-export async function suggestFieldSemantics(input, deps = {}) {
+/** @param {any} input
+ * @param {{ runModel?: (prompt:string)=>Promise<{ok:boolean, text?:string, error?:string}>, knownFields?: string[], minConfidence?: number, timeoutMs?: number }} [deps]
+ */
+export async function suggestFieldSemantics(input, deps) {
+  deps = deps || {}
   const runModel = deps.runModel
   if (typeof runModel !== 'function') {
     return { available: false, engine: 'rule', suggestions: [], reason: '无本地模型通道' }
   }
   const prompt = buildSemanticPrompt(input)
-  const minConf = Number.isFinite(deps.minConfidence) ? deps.minConfidence : 0.55
-  const timeoutMs = Number.isFinite(deps.timeoutMs) ? deps.timeoutMs : 30000
-  const knownFields = deps.knownFields || (input.fieldOptions || []).map(function (f) { return f.key })
+  const minConf = Number.isFinite(deps.minConfidence) ? /** @type {number} */ (deps.minConfidence) : 0.55
+  const timeoutMs = Number.isFinite(deps.timeoutMs) ? /** @type {number} */ (deps.timeoutMs) : 30000
+  const knownFields = deps.knownFields || (input.fieldOptions || []).map(function (/** @type {any} */ f) { return f.key })
   let result
   try {
     result = await withTimeout(runModel(prompt), timeoutMs)
@@ -107,7 +119,10 @@ export async function suggestFieldSemantics(input, deps = {}) {
   return { available: true, engine: 'local-model', suggestions: trusted }
 }
 
-/** 给 Promise 加超时（超时抛出，调用方降级）。 */
+/** 给 Promise 加超时（超时抛出，调用方降级）。
+ * @param {Promise<any>} p
+ * @param {number} ms
+ */
 function withTimeout(p, ms) {
   return Promise.race([
     p,

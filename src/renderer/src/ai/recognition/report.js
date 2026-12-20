@@ -16,6 +16,7 @@ import { targetCandidates } from './targetCandidates'
 import { fieldCandidates, CONFIDENCE } from './fieldSemantics'
 import { suggestFieldSemantics, sanitizeSampleSummary } from './localModelAdapter'
 import { getSheet, sheetFieldOptions } from '../../utils/dataSheets'
+import { rawSignature, findMappingMemory, memoryAsSuggestions } from '../../utils/importMappingMemory'
 
 /**
  * 读文件 + 识别，产出 RecognitionReport。
@@ -36,7 +37,9 @@ export async function buildRecognitionReport(file, opts = {}) {
   const settings = opts.settings || {}
   const collection = String(opts.collection || '')
   // 取第一个有效工作表做主数据面（多工作表由界面列出逐一选择）。
-  const sheet = (profile.sheets || []).find(function (s) { return s && !s.empty }) || (profile.sheets && profile.sheets[0])
+  /** @type {any} */
+  const sheet = (profile.sheets || []).find(function (/** @type {any} */ s) { return s && !s.empty }) || (profile.sheets && profile.sheets[0])
+  /** @type {string[]} */
   const headers = sheet ? (sheet.headers || []) : []
   const fileName = String((file && file.name) || '未命名文件')
 
@@ -46,14 +49,16 @@ export async function buildRecognitionReport(file, opts = {}) {
     : targetCandidates({ headers, fileName, userText: opts.userText || '', settings })
 
   // 字段语义：先精确/模糊/类型，再调模型补候选。
+  /** @type {any} */
   const sheet2 = collection ? getSheet(collection) : (target.recommended ? getSheet(target.recommended) : null)
   const fieldOptions = sheet2 ? sheetFieldOptions(sheet2) : []
+  /** @type {any[]} */
   const columns = sheet ? (sheet.columns || []) : []
 
   // 构造模型输入（脱敏）。
   const modelInput = {
     headers,
-    columns: columns.map(function (c) {
+    columns: columns.map(function (/** @type {any} */ c) {
       return { header: String(c.header || ''), inferredType: String(c.inferredType || 'unknown'), sampleSummary: sanitizeSampleSummary(c.samples || [], c.inferredType) }
     }),
     fieldOptions
@@ -62,14 +67,23 @@ export async function buildRecognitionReport(file, opts = {}) {
     ? await suggestFieldSemantics(modelInput, { runModel: opts.runModel, knownFields: fieldOptions.map(function (f) { return f.key }) })
     : { available: false, engine: 'rule', suggestions: [] }
 
-  // 逐列字段语义（合并模型建议）。
+  // 映射记忆（同集合 + 同结构签名的历史确认），仅作建议。
+  const signature = rawSignature(headers, columns.map(function (/** @type {any} */ c) { return c.inferredType }))
+  const memory = (sheet2 && signature)
+    ? findMappingMemory(settings, sheet2.collection, signature)
+    : null
+  const memorySuggestions = memoryAsSuggestions(memory)
+
+  // 逐列字段语义（合并模型建议 + 映射记忆）。
+  /** @type {string[]} */
   const usedFields = []
-  const mapping = columns.map(function (c, idx) {
+  const mapping = columns.map(function (/** @type {any} */ c, /** @type {number} */ idx) {
     const mc = fieldCandidates(String(c.header || ''), {
       collection: sheet2 ? sheet2.collection : '',
       settings,
       columnProfile: c,
       modelSuggestions: modelRes.suggestions || [],
+      memory: memorySuggestions,
       usedFields
     })
     const recommended = mc.recommended
@@ -82,9 +96,9 @@ export async function buildRecognitionReport(file, opts = {}) {
   // 不确定点与关键字段缺失。
   const sheetRef = sheet2
   const requiredKeyFields = sheetRef ? [...(sheetRef.key || []), ...(sheetRef.keyAlt || [])] : []
-  const mappedKeys = new Set(mapping.filter(function (m) { return m.recommended && m.recommended.target && m.recommended.target.type === 'field' }).map(function (m) { return m.recommended.target.key }))
-  const missingKeyColumns = requiredKeyFields.filter(function (k) { return !mappedKeys.has(k) })
-  const lowConfidenceColumns = mapping.filter(function (m) { return m.needsConfirm || (m.recommended && m.recommended.confidence < CONFIDENCE.fuzzy) }).length
+  const mappedKeys = new Set(mapping.filter(function (/** @type {any} */ m) { return m.recommended && m.recommended.target && m.recommended.target.type === 'field' }).map(function (/** @type {any} */ m) { return m.recommended.target.key }))
+  const missingKeyColumns = requiredKeyFields.filter(function (/** @type {any} */ k) { return !mappedKeys.has(k) })
+  const lowConfidenceColumns = mapping.filter(function (/** @type {any} */ m) { return m.needsConfirm || (m.recommended && m.recommended.confidence < CONFIDENCE.fuzzy) }).length
 
   const engine = modelRes.available && modelRes.engine === 'local-model' ? 'local-model+rule' : 'rule'
   return {
@@ -99,6 +113,7 @@ export async function buildRecognitionReport(file, opts = {}) {
     mapping,
     uncertain: modelRes.available ? [] : [{ code: 'model-unavailable', message: '本地模型不可用，已用规则/字典解析', options: [] }],
     anomalies: { missingKeyColumns, lowConfidenceColumns, abnormalRows: (sheet && sheet.summaryRows ? sheet.summaryRows.length : 0) },
-    modelReason: modelRes.reason || ''
+    modelReason: modelRes.reason || '',
+    mappingMemory: { signature, collection: sheet2 ? sheet2.collection : '', matched: !!memory }
   }
 }

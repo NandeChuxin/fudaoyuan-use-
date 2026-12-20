@@ -16,7 +16,9 @@ import { DATA_SHEETS } from '../../utils/dataSheets'
 import { matchImportHeaderDetailed } from '../../utils/importAliases'
 import { checkAiAccessForCollection } from '../../features/aiAccess'
 
-/** 与 plan.js 的 isListSheet 同口径：网格/回收名单/课表不是「一行一条记录」的列表。 */
+/** 与 plan.js 的 isListSheet 同口径：网格/回收名单/课表不是「一行一条记录」的列表。
+ * @param {any} sheet
+ */
 function isListSheet(sheet) {
   if (!sheet || !sheet.collection) return false
   if (typeof sheet.gridTemplate === 'function') return false
@@ -63,7 +65,7 @@ export function targetCandidates({ headers = [], fileName = '', userText = '', s
     }
     const matchedCount = matched.size
     const keyMatched = (sheet.key || []).filter((/** @type {any} */ k) => matched.has(k)).length
-    const keywordHit = (KEYWORDS[sheet.collection] || []).some((/** @type {any} */ k) => text.includes(k))
+    const keywordHit = (/** @type {any} */ (KEYWORDS)[/** @type {any} */ (sheet.collection)] || []).some((/** @type {any} */ k) => text.includes(k))
     if (!matchedCount && !keywordHit) continue
     const score = matchedCount * 2 + keyMatched * 3 + (keywordHit ? 4 : 0)
     const reasons = []
@@ -100,7 +102,13 @@ export function targetCandidates({ headers = [], fileName = '', userText = '', s
   return { candidates: rows, recommended, needsChoice }
 }
 
-/** 打分 → 置信度（单调映射，集中常量可调）。 */
+/** 打分 → 置信度（单调映射，集中常量可调）。
+ * @param {number} score
+ * @param {number} matchedCount
+ * @param {number} keyMatched
+ * @param {boolean} keywordHit
+ * @param {boolean} operable
+ */
 function confidenceOf(score, matchedCount, keyMatched, keywordHit, operable) {
   if (!operable) return 0
   let c = 0.2
