@@ -9,16 +9,21 @@
  * 云模型 Provider IPC（云模型 · 阶段 B）。
  *
  * 暴露给渲染层的通道（全部经 assertTrusted 来源校验）：
- *   cloud:providers   —— 掩码列表（不含 key）
+ *   cloud:providers   —— 掩码列表（不含 key）+ 云端使用策略
  *   cloud:saveProvider —— 保存/新增 Provider（含可选 key；key 只进主进程凭据仓）
  *   cloud:updateFlags —— 启用/默认/允许样本开关
  *   cloud:removeProvider —— 删除 Provider + 清除 key
  *   cloud:clearKey    —— 只清 key，保留配置
  *   cloud:test        —— 测试连接（发一个最小 messages，回耗时与状态）
  *   cloud:chat        —— 流式对话（增量经 cloud:progress 推送，结果经 cloud:done）
+ *   cloud:policy      —— 读同意/总开关状态
+ *   cloud:setConsent  —— 记录云端联网知情同意
+ *   cloud:setMaster   —— 云端总开关（一键关闭=离线模式）
+ *   cloud:cancel      —— 真中断在途请求（按 requestId）
  *
  * 安全/闸门：
- *   · 所有真正出网的 handler（test/chat）在发请求前过 netGuard.refuseIfOff('cloud')。
+ *   · 所有真正出网的 handler（test/chat）在发请求前过 netGuard.refuseIfOff('cloud')，
+ *     并先过同意 + 总开关（credStore.isCloudAllowed）。
  *   · Key 只在主进程凭据仓里，渲染层传入的 payload 里不要求也不接受 key。
  *   · 错误信息一律不含 key（分类由 cloudClient.classifyHttp 兜底，这里再剥一层）。
  *
@@ -66,10 +71,15 @@ function registerCloudModelIpc({ ipcMain, assertTrusted, netGuard, credStore, re
     throw new Error('registerCloudModelIpc 必须传入 assertTrusted（来源校验不可省）')
   }
 
+  // 在途请求的 AbortController（按 requestId）。cloud:cancel 据此真正掐断，而不是只回执。
+  /** @type {Map<string, AbortController>} */
+  const inflight = new Map()
+
   function providers() {
     return {
       ok: true,
       providers: credStore.list(),
+      policy: credStore.policy(),
       catalog: PROVIDERS.map((p) => ({
         id: p.id, name: p.name, defaultBaseUrl: p.defaultBaseUrl,
         helpUrl: p.helpUrl, modelPlaceholder: p.modelPlaceholder, modelsHint: p.modelsHint
@@ -78,6 +88,19 @@ function registerCloudModelIpc({ ipcMain, assertTrusted, netGuard, credStore, re
   }
 
   ipcMain.handle('cloud:providers', (event) => { assertTrusted(event, 'cloud:providers'); return providers() })
+
+  ipcMain.handle('cloud:policy', (event) => { assertTrusted(event, 'cloud:policy'); return { ok: true, policy: credStore.policy() } })
+
+  ipcMain.handle('cloud:setConsent', (event, payload) => {
+    assertTrusted(event, 'cloud:setConsent')
+    // 只有明确的真值才记录同意；取消同意（清空）也走这里传 false。
+    return credStore.setConsent(!!(payload && payload.consented))
+  })
+
+  ipcMain.handle('cloud:setMaster', (event, payload) => {
+    assertTrusted(event, 'cloud:setMaster')
+    return credStore.setMasterEnabled(!!(payload && payload.enabled))
+  })
 
   ipcMain.handle('cloud:saveProvider', (event, payload) => {
     assertTrusted(event, 'cloud:saveProvider')
@@ -108,6 +131,8 @@ function registerCloudModelIpc({ ipcMain, assertTrusted, netGuard, credStore, re
       const refused = netGuard.refuseIfOff('cloud')
       if (refused) return { ok: false, kind: 'net-off', error: refused.error }
     }
+    const allowed = credStore.isCloudAllowed()
+    if (!allowed.ok) return { ok: false, kind: 'not-allowed', error: allowed.reason }
     const p = payload || {}
     const id = String(p.id || '')
     if (!getProvider(id)) return { ok: false, error: '不认识的 Provider：' + id }
@@ -131,6 +156,8 @@ function registerCloudModelIpc({ ipcMain, assertTrusted, netGuard, credStore, re
       const refused = netGuard.refuseIfOff('cloud')
       if (refused) return { ok: false, kind: 'net-off', error: refused.error, aborted: false }
     }
+    const allowed = credStore.isCloudAllowed()
+    if (!allowed.ok) return { ok: false, kind: 'not-allowed', error: allowed.reason, aborted: false }
     const p = payload || {}
     const id = String(p.id || '')
     if (!getProvider(id)) return { ok: false, error: '不认识的 Provider：' + id }
@@ -145,22 +172,36 @@ function registerCloudModelIpc({ ipcMain, assertTrusted, netGuard, credStore, re
     const stream = p.stream !== false
     const requestId = String(p.requestId || '')
     const controller = new AbortController()
+    if (requestId) inflight.set(requestId, controller)
     const sendDelta = (text) => {
       if (text && !event.sender.isDestroyed()) event.sender.send('cloud:progress', { text, requestId })
     }
 
-    const r = await chatCompletion(
-      { baseUrl: cfg.baseUrl, model: cfg.model, apiKey },
-      norm.messages,
-      { stream, request, signal: controller.signal, timeoutMs: Number(p.timeoutMs) > 0 ? Number(p.timeoutMs) : 60000, maxRetries: 0, onDelta: sendDelta }
-    )
+    let r
+    try {
+      r = await chatCompletion(
+        { baseUrl: cfg.baseUrl, model: cfg.model, apiKey },
+        norm.messages,
+        { stream, request, jsonMode: !!p.jsonMode, signal: controller.signal, timeoutMs: Number(p.timeoutMs) > 0 ? Number(p.timeoutMs) : 60000, maxRetries: 0, onDelta: sendDelta }
+      )
+    } finally {
+      if (requestId) inflight.delete(requestId)
+    }
     if (!event.sender.isDestroyed()) event.sender.send('cloud:done', { ...r, requestId })
     return r
   })
 
-  ipcMain.handle('cloud:cancel', (event) => {
+  ipcMain.handle('cloud:cancel', (event, payload) => {
     assertTrusted(event, 'cloud:cancel')
-    return { ok: true }
+    const requestId = String((payload && payload.requestId) || '')
+    const c = requestId ? inflight.get(requestId) : null
+    if (c) {
+      c.abort()
+      inflight.delete(requestId)
+      return { ok: true, aborted: true }
+    }
+    // 没有在途请求：诚实回"没有可取消的"，而不是假装取消了。
+    return { ok: true, aborted: false }
   })
 }
 

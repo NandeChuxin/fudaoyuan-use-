@@ -42,6 +42,9 @@ describe('registerCloudModelIpc', () => {
       safeStorage: null
     })
     registerCloudModelIpc({ ipcMain: ipc, assertTrusted: fakeTrusted(), netGuard, credStore, request: async () => ({ status: 200, text: JSON.stringify({ choices: [{ message: { content: '连接正常' } }] }) }) })
+    // 出网前要过同意 + 总开关：默认都开好，让下面对 chat/test 的具体断言专注在各自身份上。
+    credStore.setConsent(true)
+    credStore.setMasterEnabled(true)
     return { ipc, netGuardRef, credStore }
   }
 
@@ -92,5 +95,36 @@ describe('registerCloudModelIpc', () => {
     const r = await ipc.handlers.get('cloud:chat')({ sender: { isDestroyed: () => false, send: () => {} } }, { id: 'deepseek', messages: [{ role: 'user', content: 'hi' }] })
     expect(r.ok).toBe(false)
     expect(r.kind).toBe('disabled')
+  })
+
+  it('未同意 / 总开关关时 chat 与 test 都返回 not-allowed，不发起请求', async () => {
+    const { ipc, credStore } = setup()
+    credStore.save({ id: 'deepseek', baseUrl: 'https://a/v1', model: 'm', key: 'sk-abc', enabled: true })
+    credStore.setConsent(false)
+    credStore.setMasterEnabled(true)
+    const chat = await ipc.handlers.get('cloud:chat')({ sender: { isDestroyed: () => false, send: () => {} } }, { id: 'deepseek', messages: [{ role: 'user', content: 'hi' }] })
+    expect(chat.ok).toBe(false)
+    expect(chat.kind).toBe('not-allowed')
+
+    credStore.setConsent(true)
+    credStore.setMasterEnabled(false)
+    const test = await ipc.handlers.get('cloud:test')({}, { id: 'deepseek' })
+    expect(test.ok).toBe(false)
+    expect(test.kind).toBe('not-allowed')
+  })
+
+  it('providers 附带 policy，policy/setConsent/setMaster 通道可往返', async () => {
+    const { ipc, credStore } = setup()
+    credStore.setConsent(true)
+    credStore.setMasterEnabled(true)
+    const r = await ipc.handlers.get('cloud:providers')({}, {})
+    expect(r.policy.masterEnabled).toBe(true)
+    expect(r.policy.consented).toBe(true)
+    expect(JSON.stringify(r)).not.toContain('supersecret')
+
+    await ipc.handlers.get('cloud:setMaster')({}, { enabled: false })
+    expect(credStore.policy().masterEnabled).toBe(false)
+    await ipc.handlers.get('cloud:setConsent')({}, { consented: false })
+    expect(credStore.policy().consented).toBe(false)
   })
 })

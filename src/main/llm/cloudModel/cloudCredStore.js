@@ -30,6 +30,11 @@ let _safeStorageAccessor = null
 
 const CONFIG_FILE = 'cloud-model-config.json'
 const KEY_FILE = 'cloud-model-keys.bin'
+// 同意 / 总开关是**使用策略**，不是凭据：单独一份文件，不放进 config（那里面是 Provider
+// 配置），也不与 key 混在一起。主进程据此在真正出网前多一道闸（见 cloudModelIpc）。
+const POLICY_FILE = 'cloud-model-policy.json'
+// 同意版本：结构或口径变化时递增，迫使旧同意失效，用户需重新确认一次。
+const CONSENT_VERSION = 1
 
 /**
  * 掩码一个 Key：只给首尾做展示，绝不可逆。
@@ -74,7 +79,9 @@ function normalizeProviderConfig(id, raw) {
       model,
       enabled: raw && raw.enabled === true,
       isDefault: raw && raw.isDefault === true,
-      allowSample: raw && raw.allowSample !== false
+      // 安全默认：样本**默认不发送**（只有当用户显式勾选 allowSample 才放行）。
+      // 之前缺省为 true，等于"没看过隐私说明就先默认公开样本"，方向反了。
+      allowSample: raw && raw.allowSample === true
     }
   }
 }
@@ -91,6 +98,7 @@ function createCloudCredStore({ userDataDir, safeStorage, fs = require('fs'), pa
   const dir = () => String(userDataDir() || '')
   const configFile = () => path.join(dir(), CONFIG_FILE)
   const keyFile = () => path.join(dir(), KEY_FILE)
+  const policyFile = () => path.join(dir(), POLICY_FILE)
 
   const { writeJsonAtomic, writeFileAtomic } = require('../../atomicWrite')
 
@@ -143,7 +151,72 @@ function createCloudCredStore({ userDataDir, safeStorage, fs = require('fs'), pa
     writeJsonAtomic(configFile(), arr, { fs })
   }
 
-  /** 给渲染层/界面的掩码列表：**永不含 key 明文**。 */
+  /**
+   * 读取云端使用策略（同意状态 + 总开关）。缺省 = 总开关关、未同意。
+   * 损坏 / 缺文件一律回落安全默认，不抛。
+   * @returns {{ masterEnabled: boolean, consented: boolean, consentVersion: number, consentedAt: string }|null}
+   */
+  function readPolicy() {
+    try {
+      const obj = JSON.parse(fs.readFileSync(policyFile(), 'utf8'))
+      if (!obj || typeof obj !== 'object') return null
+      return {
+        masterEnabled: obj.masterEnabled === true,
+        consented: obj.consented === true && Number(obj.consentVersion || 0) === CONSENT_VERSION,
+        consentVersion: Number(obj.consentVersion || 0),
+        consentedAt: typeof obj.consentedAt === 'string' ? obj.consentedAt : ''
+      }
+    } catch (_) {
+      return null
+    }
+  }
+
+  /** 回填缺省策略对象（读不到文件或文件缺字段时统一从这里取）。 */
+  function defaultPolicy() {
+    return { masterEnabled: false, consented: false, consentVersion: 0, consentedAt: '' }
+  }
+
+  function writePolicy(policy) {
+    const dirPath = dir()
+    if (!fs.existsSync(dirPath)) fs.mkdirSync(dirPath, { recursive: true })
+    writeJsonAtomic(policyFile(), policy, { fs })
+  }
+
+  /**
+   * 是否允许真正出网：总开关开 + 同意版本匹配。供 IPC 层在 test/chat 前调用。
+   * 只回布尔与原因，不含任何凭据。
+   * @returns {{ok:boolean, reason?:string}}
+   */
+  function isCloudAllowed() {
+    const p = readPolicy() || defaultPolicy()
+    if (!p.masterEnabled) return { ok: false, reason: '云端模型总开关未开启' }
+    if (!p.consented) return { ok: false, reason: '尚未勾选云端联网知情同意' }
+    return { ok: true }
+  }
+
+  /** 记录同意（版本匹配当前 CONSENT_VERSION 才算真同意）。 */
+  function setConsent(consented) {
+    const p = readPolicy() || defaultPolicy()
+    p.consented = !!consented
+    p.consentVersion = consented ? CONSENT_VERSION : 0
+    p.consentedAt = consented ? new Date().toISOString() : ''
+    writePolicy(p)
+    return { ok: true, policy: p }
+  }
+
+  /** 总开关（一键关闭云端 / 离线模式）。 */
+  function setMasterEnabled(enabled) {
+    const p = readPolicy() || defaultPolicy()
+    p.masterEnabled = !!enabled
+    writePolicy(p)
+    return { ok: true, policy: p }
+  }
+
+  function policy() {
+    return readPolicy() || defaultPolicy()
+  }
+
+  /** 给渲染层/界面的掩码列表：**永不含 key 明文**，附带云端使用策略。 */
   function list() {
     const sinceDefault = readConfig().map((/** @type {any} */ c) => ({
       id: c.id,
@@ -151,7 +224,7 @@ function createCloudCredStore({ userDataDir, safeStorage, fs = require('fs'), pa
       model: c.model,
       enabled: !!c.enabled,
       isDefault: !!c.isDefault,
-      allowSample: c.allowSample !== false,
+      allowSample: c.allowSample === true,
       hasKey: keysInMemory.has(String(c.id))
     }))
     // 保证最多一个 isDefault（防历史脏数据）
@@ -243,7 +316,10 @@ function createCloudCredStore({ userDataDir, safeStorage, fs = require('fs'), pa
     return { ...pick, ...(cfgArr || {}), key: keyOf(pick.id) }
   }
 
-  return { list, save, updateFlags, remove, clearKey, active, keyOf, maskKey, configFile, keyFile, persistKeys }
+  return {
+    list, save, updateFlags, remove, clearKey, active, keyOf, maskKey, configFile, keyFile, persistKeys,
+    isCloudAllowed, setConsent, setMasterEnabled, policy, policyFile
+  }
 }
 
 module.exports = {
@@ -251,5 +327,7 @@ module.exports = {
   normalizeProviderConfig,
   maskKey,
   CONFIG_FILE,
-  KEY_FILE
+  KEY_FILE,
+  POLICY_FILE,
+  CONSENT_VERSION
 }

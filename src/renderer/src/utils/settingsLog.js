@@ -15,7 +15,7 @@
 export const SETTINGS_LOG_FIELDS = [
   'school', 'department', 'userName', 'counselor', 'userGender', 'grade',
   'classes', 'classInfo', 'semesterLabel', 'semesterStart', 'psychPeriod',
-  'demoMode', 'backupDir', 'logsRetentionDays', 'aiAgentPriority',
+  'demoMode', 'backupDir', 'logsRetentionDays', 'aiAgentPriority', 'aiCloudPreference',
   'narrationEnabled', 'networkEnabled', 'lockEnabled', 'lockChanged', 'lockPolicy', 'updateStrategy'
 ]
 

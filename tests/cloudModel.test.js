@@ -7,10 +7,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 describe('providers 白名单', () => {
-  it('至少支持 deepseek 与 qwen', () => {
+  it('至少支持 deepseek 与 qwen，以及自定义 OpenAI 兼容端点', () => {
     const ids = PROVIDERS.map((p) => p.id)
     expect(ids).toContain('deepseek')
     expect(ids).toContain('qwen')
+    expect(ids).toContain('custom')
   })
   it('默认 baseURL 都是 OpenAI 兼容的 /v1 网关，且不内置任何 API Key 字段', () => {
     for (const p of PROVIDERS) {
@@ -40,12 +41,16 @@ describe('maskKey', () => {
 })
 
 describe('normalizeProviderConfig', () => {
-  it('合法配置归一：baseUrl 去尾部斜杠、model 必填、allowSample 缺省 true', () => {
+  it('合法配置归一：baseUrl 去尾部斜杠、model 必填、allowSample 缺省 false（安全默认）', () => {
     const n = normalizeProviderConfig('deepseek', { baseUrl: 'https://api.deepseek.com/v1/', model: 'deepseek-chat' })
     expect(n.ok).toBe(true)
     expect(n.cfg.baseUrl).toBe('https://api.deepseek.com/v1')
-    expect(n.cfg.allowSample).toBe(true)
+    expect(n.cfg.allowSample).toBe(false)
     expect(n.cfg.enabled).toBe(false)
+  })
+  it('显式 allowSample=true 才放行样本', () => {
+    const n = normalizeProviderConfig('deepseek', { baseUrl: 'https://a/v1', model: 'm', allowSample: true })
+    expect(n.cfg.allowSample).toBe(true)
   })
   it('空 baseUrl / 非法协议 / 空 model 各自拒下', () => {
     expect(normalizeProviderConfig('qwen', { model: 'qwen-plus' }).ok).toBe(false)
@@ -127,6 +132,21 @@ describe('createCloudCredStore', () => {
     expect(r.ok).toBe(true)
     expect(existsSync(join(d, KEY_FILE))).toBe(false)
     expect(s.active().key).toBe('k1') // 运行期内仍可用（仅内存）
+  })
+
+  it('默认未同意、总开关关，isCloudAllowed 拒绝；逐个开启后才放行', () => {
+    const s = store({ d: newDir() })
+    expect(s.policy().masterEnabled).toBe(false)
+    expect(s.policy().consented).toBe(false)
+    expect(s.isCloudAllowed().ok).toBe(false)
+
+    s.setMasterEnabled(true)
+    expect(s.isCloudAllowed().ok).toBe(false) // 只有总开关不够
+    s.setConsent(true)
+    expect(s.isCloudAllowed().ok).toBe(true)
+
+    s.setMasterEnabled(false)
+    expect(s.isCloudAllowed().ok).toBe(false) // 关掉总开关即离线，与同意无关
   })
 })
 

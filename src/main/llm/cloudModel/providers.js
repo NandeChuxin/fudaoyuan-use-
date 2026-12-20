@@ -44,6 +44,16 @@ const PROVIDERS = [
     helpUrl: 'https://help.aliyun.com/zh/model-studio/',
     modelPlaceholder: 'qwen-plus',
     modelsHint: '官方模型名如 qwen-plus、qwen-turbo（以 DashScope 文档为准）'
+  },
+  {
+    // 任意 OpenAI 兼容端点（含本机 Ollama / vLLM）。baseUrl 与 model 都由用户填，
+    // 不内置任何 Key 与模型名；帮助链接指向说明「什么是 OpenAI 兼容接口」的通用页。
+    id: 'custom',
+    name: '自定义 OpenAI 兼容端点',
+    defaultBaseUrl: 'https://',
+    helpUrl: 'https://platform.deepseek.com/api_keys',
+    modelPlaceholder: '如 gpt-4o-mini / qwen2.5 / 本机模型名',
+    modelsHint: '填兼容端点返回的模型名（本机 Ollama/vLLM 等 OpenAI 兼容服务也适用）'
   }
 ]
 

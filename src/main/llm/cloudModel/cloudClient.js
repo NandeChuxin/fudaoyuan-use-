@@ -65,8 +65,10 @@ function buildHeaders(apiKey) {
  *
  * @param {{ baseUrl:string, model:string, apiKey:string }} provider
  * @param {Array<{role:string, content:string}>} messages
- * @param {{ stream?:boolean, temperature?:number, maxTokens?:number, onDelta?:(t:string)=>void, signal?:AbortSignal, timeoutMs?:number, request?:Function, maxRetries?:number }} [opts]
+ * @param {{ stream?:boolean, temperature?:number, maxTokens?:number, jsonMode?:boolean, onDelta?:(t:string)=>void, signal?:AbortSignal, timeoutMs?:number, request?:Function, maxRetries?:number }} [opts]
  *   request 注入：签名 (url, {method, headers, body, timeoutMs, signal}) => Promise<{status, headers, text, aborted?}>
+ *   jsonMode：请求结构化 JSON 输出（用 `response_format: { type: 'json_object' }`，这是 OpenAI 兼容
+ *   端最普遍支持的形式；不假设任何端支持 json_schema，那由渲染层的本地 Schema 校验兜底）。
  * @returns {Promise<{ok:boolean, text?:string, kind?:string, error?:string, aborted?:boolean, model?:string}>}
  */
 async function chatCompletion(provider, messages, opts = {}) {
@@ -88,7 +90,9 @@ async function chatCompletion(provider, messages, opts = {}) {
     messages,
     stream,
     temperature: typeof opts.temperature === 'number' ? opts.temperature : undefined,
-    max_tokens: typeof opts.maxTokens === 'number' ? opts.maxTokens : undefined
+    max_tokens: typeof opts.maxTokens === 'number' ? opts.maxTokens : undefined,
+    // 结构化输出只声明"要 JSON 对象"；不放任何 Schema（兼容端不一定认 json_schema）。
+    response_format: opts.jsonMode ? { type: 'json_object' } : undefined
   }
   // 去掉 undefined 字段（有些兼容网关对 null/undefined 敏感）
   for (const k of Object.keys(body)) if (body[/** @type {any} */ (k)] === undefined) delete body[/** @type {any} */ (k)]

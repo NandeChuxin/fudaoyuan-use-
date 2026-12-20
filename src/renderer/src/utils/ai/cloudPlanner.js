@@ -20,18 +20,20 @@ export async function suggestCloudImport({ fileName, userText = '', headers = []
   if (!cloudAvailable()) return null
   const list = await cloudProviders()
   if (!list || !list.ok) return null
+  // 总开关 + 同意是真正的出网闸门：未放行时直接回退本地，不发任何请求。
+  const policy = list.policy || {}
+  if (!policy.masterEnabled || !policy.consented) return null
   const active = (list.providers || []).find((p) => p.enabled && p.hasKey)
   if (!active) return null
-
-  const sentSamples = allowSample ? (samples || []) : []
+  // 样本默认不发送：只有 Provider 显式 allowSample 且调用方也允许时才带样本。
+  const sentSamples = allowSample && active.allowSample ? (samples || []) : []
   const prompt = buildImportSuggestionPrompt({ fileName, userText, headers, samples: sentSamples })
   const messages = [
     { role: 'system', content: buildImportSuggestionSystemPrompt() },
     { role: 'user', content: prompt }
   ]
-  const r = await cloudChat({ providerId: active.id, messages, timeoutMs: 30000, onChunk: () => {} })
+  const r = await cloudChat({ providerId: active.id, messages, jsonMode: true, timeoutMs: 30000, onChunk: () => {} })
   if (!r || !r.ok || !r.text) {
-    // 不抛：返回 null，由调用方回退（fallbackReason 由调用方按 r.kind 拼）。
     return { fallback: true, fallbackKind: r ? r.kind : 'unknown' };
   }
   const block = extractJsonBlock(r.text)
@@ -50,13 +52,16 @@ export async function suggestCloudImport({ fileName, userText = '', headers = []
 }
 
 /**
- * 是否有可用的云模型（enabled + 有 key + 允许样本或至少要能发文本）。
- * @returns {Promise<{ok:boolean, providerId?:string, model?:string}>}
+ * 是否有可用的云模型（总开关开 + 同意 + enabled + 有 key）。
+ * @returns {Promise<{ok:boolean, providerId?:string, model?:string, disabledReason?:string}>}
  */
 export async function activeCloudProvider() {
   if (!cloudAvailable()) return { ok: false }
   const list = await cloudProviders()
   if (!list || !list.ok) return { ok: false }
+  const policy = list.policy || {}
+  if (!policy.masterEnabled) return { ok: false, disabledReason: 'cloud-master-off' }
+  if (!policy.consented) return { ok: false, disabledReason: 'cloud-no-consent' }
   const active = (list.providers || []).find((p) => p.enabled && p.hasKey)
   if (!active) return { ok: false }
   return { ok: true, providerId: active.id, model: active.model || '' }
