@@ -30,9 +30,18 @@ describe('matchTerm：把各种写法归一到官方写法', () => {
   })
 
   it('认不出的一律返回空串，不编一个出来', () => {
-    for (const bad of ['期末考试', '', null, undefined, '2025-2026学年', '春季学期', 0]) {
+    for (const bad of ['期末考试', '', null, undefined, '春季学期', 0]) {
       expect(matchTerm(bad), `「${bad}」不该被认成学期`).toBe('')
     }
+  })
+
+  it('需求四：认「YYYY-YYYY学年」整学年（不带第X学期）', () => {
+    expect(matchTerm('2025-2026学年')).toBe('2025-2026学年')
+    expect(matchTerm('2025—2026学年')).toBe('2025-2026学年')
+    expect(matchTerm('2025-2026 学年')).toBe('2025-2026学年')
+    // 带学期号的仍优先按学期归一，不落学年
+    expect(matchTerm('2025-2026学年第一学期')).toBe(S1)
+    expect(matchTerm('2025-2026学年第二学期')).toBe('2025-2026学年第二学期')
   })
 
   it('termLabel：认得出就给官方写法，认不出原样返回', () => {
@@ -50,6 +59,12 @@ describe('termRank：学期的先后次序', () => {
   it('认不出返回 -1（倒序时排到最后，不会冒充"最新"）', () => {
     expect(termRank('春季学期')).toBe(-1)
     expect(termRank('')).toBe(-1)
+  })
+
+  it('需求四：学年排在同学年第一、第二学期之间', () => {
+    expect(termRank('2025-2026学年')).toBeGreaterThan(termRank('2025-2026学年第一学期'))
+    expect(termRank('2025-2026学年')).toBeLessThan(termRank('2025-2026学年第二学期'))
+    expect(termRank('2025-2026学年')).toBeGreaterThan(termRank('2024-2025学年第二学期'))
   })
 })
 
@@ -148,6 +163,15 @@ describe('termOptions：选项不会因为年份推进而失效', () => {
   it('extra 里认不出的值也保留（用户的旧数据不该在下拉里消失）', () => {
     expect(termOptions({ extra: ['2026 春季学期'] })).toContain('2026 春季学期')
     expect(termOptions({ extra: ['', null, undefined] }).every(t => t)).toBe(true)
+  })
+
+  it('需求四：includeYear 只在显式开启时补「学年」项，默认不含', () => {
+    const now = new Date(2026, 9, 15)
+    expect(termOptions({ now })).not.toContain('2026-2027学年')
+    const withYear = termOptions({ now, includeYear: true })
+    expect(withYear).toContain('2026-2027学年')
+    expect(withYear).toContain('2026-2027学年第一学期')
+    expect(withYear).toContain('2026-2027学年第二学期')
   })
 })
 

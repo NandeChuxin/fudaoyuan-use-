@@ -296,7 +296,7 @@ async function removeRow(row) {
 
 // ── 学生自主申报 ────────────────────────────────────────────
 
-const termList = computed(() => termOptions({ extra: [...termsInUse('zongce', store.zongce || []), ...termsInUse('zongce', store.zongceDeclarations || [])] }))
+const termList = computed(() => termOptions({ includeYear: true, extra: [...termsInUse('zongce', store.zongce || []), ...termsInUse('zongce', store.zongceDeclarations || [])] }))
 
 const categoryOptions = Object.entries(DECLARATION_CATEGORIES).map(([value, d]) => ({ value, label: d.label }))
 const levelOptions = ['国家级', '省部级', '省级', '市级及校级', '市、校级', '地市级', '校级', '院系级']

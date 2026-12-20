@@ -108,4 +108,23 @@ describe('综测成绩导入与显示', () => {
     expect(stat.skippedRows?.[0]?.reason).toContain('找不到')
     expect(target).toHaveLength(0)
   })
+
+  it('需求四：学年统计不双算——有分学期记录时用两学期平均，仅学年记录时才用学年值', () => {
+    const zongce = [
+      { id: 'a', studentName: '张三', term: '2025-2026学年第一学期', total: 86 },
+      { id: 'b', studentName: '张三', term: '2025-2026学年第二学期', total: 90 },
+      { id: 'c', studentName: '张三', term: '2025-2026学年', total: 80 }
+    ]
+    const metrics = makeZongceMetrics(buildZongceIndex(zongce))
+    // 有学期记录时，学年记录（80）不参与平均：用 (86+90)/2=88，而不是 (86+90+80)/3≈85.3
+    expect(metrics.avgTotal('张三')).toBe(88)
+    // 显式指定「学年」仍能取到学年值（用户主动看学年口径）
+    expect(metrics.totalFor('张三', '2025-2026学年')).toBe(80)
+  })
+
+  it('需求四：只有学年记录时才用学年值（没有学期记录可汇总）', () => {
+    const zongce = [{ id: 'c', studentName: '李四', term: '2025-2026学年', total: 80 }]
+    const metrics = makeZongceMetrics(buildZongceIndex(zongce))
+    expect(metrics.avgTotal('李四')).toBe(80)
+  })
 })

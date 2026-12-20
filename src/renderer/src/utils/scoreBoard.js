@@ -106,19 +106,27 @@ export function makeScoreMetrics(index, creditOptions) {
 
 /** 综测的单人取数：历年平均总分 / 最新学期等级 / 指定学期总分与等级 */
 /** @param {any} index */
+/** 需求四：学年统计不双算——有分学期记录时用学期记录（学年记录是派生的、不叠加进平均），
+ *  只有学年记录时才用学年值。 */
+function zongceEffectiveRecords(/** @type {any[]} */ records) {
+  const list = Array.isArray(records) ? records : []
+  const semesters = list.filter((/** @type {any} */ z) => /学年第[一二]学期$/.test(String((z && z.term) || '')))
+  return semesters.length ? semesters : list
+}
+
 export function makeZongceMetrics(index) {
   /** @type {(name: any, term?: any) => any[]} */
   const recs = (name, term) => zongceRecsOf(index, name, term)
 
   /** @param {any} name */
   function avgTotal(name) {
-    const list = recs(name)
+    const list = zongceEffectiveRecords(recs(name))
     if (!list.length) return null
     return round1(list.reduce((/** @type {any} */ a, /** @type {any} */ z) => a + (parseFloat(z.total) || 0), 0) / list.length)
   }
   /** @param {any} name */
   function latestGrade(name) {
-    const list = recs(name)
+    const list = zongceEffectiveRecords(recs(name))
     if (!list.length) return ''
     const sorted = [...list].sort((/** @type {any} */ a, /** @type {any} */ b) => (a.term || '').localeCompare(b.term || ''))
     return sorted[sorted.length - 1].grade || ''

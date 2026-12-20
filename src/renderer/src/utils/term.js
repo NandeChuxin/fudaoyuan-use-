@@ -37,12 +37,17 @@ import { termOfDate } from './dates'
 
 /** 「2025-2026学年第一学期」——分隔符与空格宽容，学期号一/1 都认 */
 const TERM_RE = /(20\d{2})\s*[-–—~～至]\s*(20\d{2})\s*学年\s*第\s*([一二12])\s*学期/
+/** 「2025-2026学年」整学年（不带第X学期）——与学期同源的分隔符/空格宽容 */
+const YEAR_RE = /(20\d{2})\s*[-–—~～至]\s*(20\d{2})\s*学年(?!\s*第\s*[一二12]\s*学期)/
 
 /** 把各种写法归一到官方写法；认不出返回 '' */
 export function matchTerm (/** @type {any} */ text) {
-  const m = TERM_RE.exec(String(text || ''))
-  if (!m) return ''
-  return `${m[1]}-${m[2]}学年第${m[3] === '2' || m[3] === '二' ? '二' : '一'}学期`
+  const s = String(text || '')
+  const m = TERM_RE.exec(s)
+  if (m) return `${m[1]}-${m[2]}学年第${m[3] === '2' || m[3] === '二' ? '二' : '一'}学期`
+  const y = YEAR_RE.exec(s)
+  if (y) return `${y[1]}-${y[2]}学年`
+  return ''
 }
 
 /**
@@ -50,9 +55,13 @@ export function matchTerm (/** @type {any} */ text) {
  * 也就是"不知道是哪学期的"不会冒充最新的那一学期）。
  */
 export function termRank (/** @type {any} */ label) {
-  const m = /^(20\d{2})-\d{4}学年第([一二])学期$/.exec(String(label || ''))
-  if (!m) return -1
-  return Number(m[1]) * 2 + (m[2] === '二' ? 1 : 0)
+  const s = String(label || '')
+  const m = /^(20\d{2})-\d{4}学年第([一二])学期$/.exec(s)
+  if (m) return Number(m[1]) * 2 + (m[2] === '二' ? 1 : 0)
+  // 整学年排在「第一学期」与「第二学期」之间（秩加 0.5），与学期仍可比、可同列排序。
+  const y = /^(20\d{2})-\d{4}学年$/.exec(s)
+  if (y) return Number(y[1]) * 2 + 0.5
+  return -1
 }
 
 /** 学期的显示名（认不出就原样返回，不编一个出来） */
@@ -141,14 +150,17 @@ function anchorYear (now) {
  * 2027-08-30 之后它给的选项全部落在过去，用户**选不到本学期**，而且没有任何报错。
  * 现算的列表在任何一年都包含当年，不会过期。
  */
-/** @param {{extra?:string[], now?:Date, back?:number, ahead?:number}} [o] */
-export function termOptions ({ extra = [], now = new Date(), back = 2, ahead = 1 } = {}) {
+/** @param {{extra?:string[], now?:Date, back?:number, ahead?:number, includeYear?:boolean}} [o] */
+export function termOptions ({ extra = [], now = new Date(), back = 2, ahead = 1, includeYear = false } = {}) {
   const base = anchorYear(now)
   const out = new Set()
   for (let k = -back; k <= ahead; k++) {
     const y = base + k
     out.add(`${y}-${y + 1}学年第一学期`)
     out.add(`${y}-${y + 1}学年第二学期`)
+    // 需求四：学年选项（整学年，代表两个学期一起）。默认关，只在综测这类需要学年的
+    // 页面显式开，避免把「学年」混进只认学期的下拉里。
+    if (includeYear) out.add(`${y}-${y + 1}学年`)
   }
   for (const t of extra) {
     const label = matchTerm(t) || String(t || '').trim()

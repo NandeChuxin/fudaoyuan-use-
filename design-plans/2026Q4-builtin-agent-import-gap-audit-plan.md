@@ -235,6 +235,23 @@
 - 更新：`tests/zongceImportDisplay.test.js`（多班综测二班不在名单→跳过并说明，不再落孤儿）、`tests/importUndo.test.js`（撤销后记录带 revision、class 字段被删）。
 - 定向回归通过：`importRows/importUndo/importConflict/importRecords/importScope/importRecovery/studentImport/batchUpdate/mutation*/importSafetyWiring/importPlan/importDialog/importCenter`、`aiFileImport*/zongce*/majorZongce*` 等；`npx tsc`、`eslint` 均通过；全量 `vitest run` 另见执行记录。
 
+### P1（学期/学年统一口径）—— 已完成（2026-12-20）
+
+改动文件与内容：
+
+1. `utils/term.js`：`matchTerm` 认「YYYY-YYYY学年」整学年（负向后看排除带学期号）；`termRank` 给学年秩 `y*2+0.5`（介于第一/第二学期之间）；`termOptions` 增 `includeYear` 开关。
+2. `views/MyZongce.vue` / `views/ZongceReview.vue`：综测学期下拉改传 `includeYear:true`（加学年项）。
+3. `ai/import/service.js` `tryMajorZongceWide`：按文件列决定 range——有学期列走 `semester`（拆学期、自动算学年），只有汇总列走 `year`（落「{学年}」记录，不硬塞学期）。
+4. `ai/import/plan.js` `buildGenericPlan`：文件里写的学期与所选（归一后）不一致时显式记为该行跳过并说明，不再静默覆盖（对应 dataSheets zongce scope 注释的「提示丢弃」）。
+5. `utils/scoreBoard.js` `makeZongceMetrics`：学年统计不双算——`avgTotal`/`latestGrade` 在有分学期记录时只取学期记录、仅学年记录时才用学年值（`zongceEffectiveRecords`）。
+
+测试证据：
+
+- 新增/更新：`tests/term.test.js`（学年识别/排序/`includeYear`）、`tests/zongceImportDisplay.test.js`（学年统计去重 2 项）、`tests/aiFileImportZongce.test.js`（文件学期冲突跳过）。
+- 定向回归通过：`term/scoreBoard/scoreIndex/zongceImportDisplay/aiFileImportZongce/aiFileImportScoreWide/scoreWide/majorZongce*` 等 101 项；`npx tsc`、`eslint` 通过。
+
+范围调整：P1 原计划中的「单班 zongce 拆学期列（4.3b）」**顺延**——单班综测宽表（第一/第二学期两列）频率低，且 majorZongce 路径已覆盖跨班宽表拆分；可在 P2/P3 收尾时按需补（复用 `asMajorZongceWide`/`parseMajorZongceWide`）。
+
 ---
 
 ## 8. 明确不做 / 边界

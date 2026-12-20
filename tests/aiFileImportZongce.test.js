@@ -206,6 +206,24 @@ describe('AI 智能体导入综测成绩', () => {
     expect(globalThis.__store.zongce[0].total).toBe(86)
   })
 
+  it('需求四：文件里的学期与所选不一致 → 显式跳过，不静默覆盖', async () => {
+    // 文件写了「2024-2025学年第一学期」，但默认/所选是「2025-2026学年第一学期」→ 冲突
+    globalThis.__store.settings = { semesterLabel: '2025-2026学年第一学期' }
+    const { draft } = createImportProposal({
+      table: {
+        headers: ['姓名', '学期', '综合得分'],
+        rows: [['张三', '2024-2025学年第一学期', '86']],
+        lines: [2]
+      },
+      fileName: '综测成绩.xlsx', userText: '导入综测'
+    })
+    expect(draft.collection).toBe('zongce')
+    expect(draft.skippedRows).toHaveLength(1)
+    expect(draft.skippedRows[0].reason).toContain('不一致')
+    expect(draft.kind).toBe('invalid')
+    expect(globalThis.__store.zongce).toHaveLength(0)
+  })
+
   it('没有学号列时按姓名认人，不降级成材料、不被「学号」问题卡死', async () => {
     const { id, draft } = createImportProposal({
       table: {

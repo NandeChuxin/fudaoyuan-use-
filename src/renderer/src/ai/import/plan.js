@@ -22,6 +22,7 @@ import { planRows } from '../../utils/importRows'
 import { splitNames, joinNames } from '../../utils/nameList'
 import { buildMaterialRecord, buildMaterialSheet, materialContentMatches } from '../../utils/materialImport'
 import { asScoreWide, parseScoreWide, examMetaFromFileName } from '../../utils/scoreWide'
+import { matchTerm } from '../../utils/term'
 import { uid } from '../../utils/dates'
 
 const TARGET_KEYWORDS = {
@@ -965,21 +966,39 @@ function buildGenericPlan({ sheet, table, fileName, overrides, students, existin
 
   const mapped = mapRows(mappedInfo.fields, table)
   // 把手动填写的 scope 值注入每一行（综测的「学期」）：用户选的值优先，其次回落声明的
-  // 默认值（设置里的当前学期），最后才看文件里自己写的列。文件里已写且与所选不一致时以
-  // 所选为准 —— 用户明确说了这学期就是哪学期，不让文件里的错值写进正式数据。
+  // 默认值（设置里的当前学期），最后才看文件里自己写的列。需求四：文件里已写学期且与
+  // 所选（归一后）不一致时，不再静默覆盖 —— 显式记为该行跳过并说明原因（对应 dataSheets
+  // 里 zongce scope 注释的「文件里自己写了学期且与所选不一致的行会提示丢弃」）。
   const scopeValues = (overrides && overrides.scopeValues) || {}
-  const injectedRows = mapped.rows.map((row) => {
-    const next = { ...row }
+  const scopeConflictReasons = []
+  const injectedRows = []
+  mapped.rows.forEach((row, ri) => {
+    const next = { ...row, __line: mapped.lines[ri] }
+    let conflict = false
     for (const scopeField of sheet.scope || []) {
       const v = scopeValues[scopeField.key]
         || (typeof scopeField.default === 'function' ? String(scopeField.default(storeContext || {}) || '') : '')
-      if (v) next[scopeField.key] = v
+      if (!v) continue
+      const fileVal = String(next[scopeField.key] ?? '').trim()
+      if (fileVal) {
+        const normFile = matchTerm(fileVal)
+        const normSel = matchTerm(v)
+        if (normFile && normSel && normFile !== normSel) {
+          scopeConflictReasons.push({
+            line: mapped.lines[ri],
+            reason: `文件里写的「${scopeField.label || scopeField.key}」为「${fileVal}」，与所选「${v}」不一致，已跳过`
+          })
+          conflict = true
+          break
+        }
+      }
+      next[scopeField.key] = v
     }
-    return next
+    if (!conflict) injectedRows.push(next)
   })
-  const skippedRows = []
+  const skippedRows = [...scopeConflictReasons]
   const prepareErrors = []
-  let preparedRows = injectedRows.map((row, i) => ({ ...row, __line: mapped.lines[i] }))
+  let preparedRows = injectedRows
   if (typeof sheet.prepare === 'function') {
     const prepared = sheet.prepare(preparedRows, { store: storeContext || {} })
     if (prepared && Array.isArray(prepared.newCourses) && prepared.newCourses.length) {

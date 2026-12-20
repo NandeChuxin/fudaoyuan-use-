@@ -417,11 +417,13 @@ function tryMajorZongceWide(entry, store, table) {
     mjz.step = 'term'
   }
 
-  // 只允许上传「学期成绩」：不再问「学期/学年/全部」，两个学期分开导入后，
-  // 学年的综合成绩由下面按两个学期自动算出（学年 = 两学期平均），不把文件里的
-  // 「平均值/全年综合」列再当学年成绩导入一遍（否则会与自动算出的对不上）。
+  // 需求四：按文件实际列决定 range——
+  //   · 有学期列（第一/第二学期）→ 'semester'：拆到具体学期，学年综合由两学期自动平均
+  //     （不把文件里的「平均值/全年综合」再导一遍，避免与自动算出的对不上）。
+  //   · 只有汇总列（平均值/学年总评、无学期列）→ 'year'：这份只有学年汇总，落「{学年}」
+  //     记录，不硬塞进某一学期。
   if (mjz.step === 'term' && !mjz.range) {
-    mjz.range = 'semester'
+    mjz.range = wide.semesterCols.length ? 'semester' : 'year'
     mjz.step = 'final'
   }
 
@@ -457,11 +459,11 @@ function tryMajorZongceWide(entry, store, table) {
     }
   }
 
-  // 按 range 过滤要拆的列（现在恒为 semester：只上传学期成绩）
+  // 按 range 过滤要拆的列：semester 只拆学期列（自动算学年），year 只保留汇总列（落学年记录）。
   const rangeWide = filterMajorZongceRange(wide, mjz.range)
   const parsedAll = parseMajorZongceWide(rangeWide, { startYear: mjz.startYear })
-  // 学年综合成绩 = 两个学期自动平均：把算出的学年记录并进学期记录一起落库，
-  // 不再把文件里的「平均值/全年综合」列当学年成绩导入（否则会与这里自动算出的对不上）。
+  // 学年综合成绩：有学期列时由两个学期自动平均（semester 模式）；只有汇总列（year 模式）时
+  // 上面已经直接产出了「{学年}」记录，这里不会再算一遍（termType==='学年' 的行被跳过）。
   const yearRows = computeMajorZongceYear(parsedAll.rows, mjz.startYear)
   parsedAll.rows = [...parsedAll.rows, ...yearRows]
   parsedAll.lines = [...parsedAll.lines, ...yearRows.map(() => -1)]

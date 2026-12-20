@@ -375,7 +375,7 @@ function savePeriod() {
 }
 
 // ── 审核 ──
-const termList = computed(() => termOptions({ extra: [...termsInUse('zongce', store.zongce || []), ...termsInUse('zongce', store.zongceDeclarations || [])] }))
+const termList = computed(() => termOptions({ includeYear: true, extra: [...termsInUse('zongce', store.zongce || []), ...termsInUse('zongce', store.zongceDeclarations || [])] }))
 const reviewTerm = ref('')
 const reviewKeyword = ref('')
 const declarations = computed(() => (Array.isArray(store.zongceDeclarations) ? store.zongceDeclarations : []))
