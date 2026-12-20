@@ -90,3 +90,35 @@ describe('专业综测三步确认：点「继续导入」必须能推进（卡�
     expect(r).toBeNull()
   })
 })
+describe('专业综测长表：班级范围识别（P2-a）', () => {
+  function longTable(rows) {
+    return { headers: ['班级', '学号', '姓名', '学期', '总分'], rows, lines: rows.map((_, i) => i + 2) }
+  }
+  it('表内班级都在名单范围内 → 自动采用，不再强制多选', () => {
+    const { draft } = createImportProposal({
+      table: longTable([['机2406-2', '20241390', '乔菲儿', '大二第一学期', '95']]),
+      fileName: '专业综测.xlsx', userText: '', collection: 'majorZongce'
+    })
+    // 不应再弹「多选班级」，而是直接进入（可能仍问学期/学年，但不会有 classes 多选）
+    expect(draft.questions.some((q) => q.key === 'classes')).toBe(false)
+    expect(draft.collection).toBe('majorZongce')
+  })
+  it('表内出现名单范围外的班级 → 必须弹班级确认', () => {
+    const { draft } = createImportProposal({
+      table: longTable([['机2406-9', '20999999', '查无此人', '大二第一学期', '80']]),
+      fileName: '专业综测.xlsx', userText: '', collection: 'majorZongce'
+    })
+    expect(draft.kind).toBe('questions')
+    expect(draft.questions.some((q) => q.key === 'classes')).toBe(true)
+    expect(draft.summary).toContain('机2406-9')
+  })
+  it('无班级列且名单反查不出 → 弹班级确认', () => {
+    const { draft } = createImportProposal({
+      table: { headers: ['学号', '姓名', '总分'], rows: [['20240001', '张三', '90'], ['20240002', '李四', '88']], lines: [2, 3] },
+      fileName: '智能识别不出的文件.xlsx', userText: '', collection: 'majorZongce'
+    })
+    expect(draft.kind).toBe('questions')
+    expect(draft.questions.some((q) => q.key === 'classes')).toBe(true)
+  })
+})
+

@@ -98,5 +98,14 @@ engine: 'rule'|'local-model'|'local-model+rule'；file{fileName,mime,ext,size,sh
 - **P1-b 未知列非静默**：mapColumns 标 ignored；未识别列（表头非空、无字段、未忽略）进入结果 warnings（「列 X 未识别，本次未导入」），忽略列留痕为「已按你的选择忽略列 X」；不再静默丢列。新增 tests/unrecognizedColumn.test.js。
 - **P1-c 映射记忆**：新增 utils/importMappingMemory.js（rawSignature 按归一化表头+类型、find/save/clear/memoryAsSuggestions），存 settings.importMappingMemory（additive、带 version、可关、仅建议不自动套用）；接入 recognition report（同集合+同签名查记忆 → fieldCandidates 的 memory 建议）。新增 tests/importMappingMemory.test.js。
 - **质量**：新文件补齐 JSDoc，全部 strict 干净并入棘轮（443→450）；P1 相关 82 项测试全绿；lint/typecheck/strict/build/bundle 均通过。
+## 9. P2 实施记录（2026-12-20）
+
+- **P2-a 专业综测班级范围识别**：新增 ai/import/classRange.js（detectTableClasses 班级列>文件名>名单反查；managedClasses 与 classScope 同源；classRangeDecision 判断是否需确认）。service.js 的 majorZongce 分支改为「先识别班级，识别不出/超出可管理范围/uncertain 才问」，确认后只筛这些班（长表 + 宽表都过滤 className）。用户规则：覆盖班级 > 可管理班级时不自行处理，先问。新增 tests/classRange.test.js + majorZongceFlow 长表三例。
+- **P2-b 扩展字段不静默丢**：importExtraSheets 的 normalizeBy 把未预设非空列收进 record.customFields（无未预设列则不产生空对象，向后兼容）。新增 tests/extensionFields.test.js。
+- **P2-c 识别层评测脚本**：scripts/ai-recognition-eval.mjs + npm run ai:recognition:eval（字段语义命中率、模型适配器非法输出/降级率、班级范围识别召回；无 .gguf 时报规则基线）。
+- **P2-d 文件大小上限 + 取消**：importFileReader 增 MAX_IMPORT_BYTES（50MB）上限、AbortSignal 取消、onProgress 进度；超限/取消给可读错误与标记。
+- **P2-e PDF/DOCX/图片**：importFileReader 增 readDocument 分支，复用 docParser.parseDocumentFile（本地 pdfjs/OCR），产出文档画像 + materialCandidate 标记（明确按材料导入，不伪装成表格）。
+- 验证：P2 相关 70 项测试全绿；lint/typecheck/strict（棘轮 450→451）/build/bundle 全过。
+
 
 

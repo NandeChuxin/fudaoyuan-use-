@@ -25,6 +25,7 @@ import { matchImportHeaderDetailed } from '../../utils/importAliases'
 import { isElectron } from '../../utils/ebridge'
 import { detectImportTarget, buildImportPlan, aiImportTargets } from './plan'
 import { asMajorZongceWide, parseMajorZongceWide, majorZongceStartYear, computeMajorZongceYear } from '../../utils/majorZongceWide'
+import { detectTableClasses, managedClasses, classRangeDecision } from './classRange'
 import { termOptions } from '../../utils/term'
 import { importQueue as queue, nextImportId, isImportPending, expireOrphanImports, resetImportQueue } from './queue'
 
@@ -217,16 +218,20 @@ function permissionFor(collection) {
  * @param {string} fileName
  * @param {number} totalRows
  */
-function majorZongceClassQuestion(store, fileName, totalRows) {
+function majorZongceClassQuestion(store, fileName, totalRows, opts = {}) {
   const classes = [...new Set((store.students || []).map((/** @type {any} */ s) => String(s.class || '').trim()).filter(Boolean))]
     .sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'))
+  const reason = String((opts && opts.reason) || '')
+  const summary = '已识别为「专业综测成绩」（可跨班）。'
+    + (reason ? `${reason}。` : '')
+    + '请勾选本次要导入到哪些班级（文件中的学生按姓名匹配到对应班级，未勾选班级的学生不会被导入）。'
   return {
     kind: 'questions',
     collection: 'majorZongce',
     label: '专业综测成绩',
     title: '导入专业综测成绩',
     fileName,
-    summary: `已识别为「专业综测成绩」（可跨班）。请勾选本次要导入到哪些班级（文件中的学生按姓名匹配到对应班级，未勾选班级的学生不会被导入）。`,
+    summary,
     stats: {
       totalRows, validRows: 0, added: 0, updated: 0, skipped: 0,
       failed: 0, duplicates: 0, unchanged: 0, warnings: 0, rooms: 0, students: 0
@@ -238,7 +243,7 @@ function majorZongceClassQuestion(store, fileName, totalRows) {
         type: 'multiselect',
         multiple: true,
         options: classes.map((c) => ({ value: c, label: c })),
-        value: []
+        value: (opts && Array.isArray(opts.preset) ? opts.preset : [])
       }
     ],
     skippedRows: [],
@@ -450,12 +455,18 @@ function tryMajorZongceWide(entry, store, table) {
   parsedAll.lines = [...parsedAll.lines, ...yearRows.map(() => -1)]
   // 用户确认「继续导入」后，未匹配/不唯一的行必须真正跳过（不错误导入）。
   const skipLines = new Set(Array.isArray(mjz.skipLines) ? mjz.skipLines : [])
+  // 班级范围约束：若已确定 entry.classes，只保留落在这些班内的行（忽略其余班）。
+  const selClasses = Array.isArray(entry.classes) ? new Set(entry.classes.map((/** @type {any} */ c) => String(c))) : null
   const skipHits = []
   const keepRows = []
   const keepLines = []
   parsedAll.rows.forEach((row, i) => {
     const line = parsedAll.lines[i]
     if (skipLines.has(line)) { skipHits.push(line); return }
+    if (selClasses) {
+      const cls = String((row && row.className) || '').trim()
+      if (cls && !selClasses.has(cls)) return // 忽略未确认班级的行
+    }
     keepRows.push(row)
     keepLines.push(line)
   })
@@ -626,8 +637,29 @@ function computeEntryDraft(entry) {
     return deniedDraft({ collection, fileName: entry.fileName, totalRows, reason: permission.reason })
   }
 
-  // 专业综测（majorZongce）宽表：一行多学期的横排表自带「班级」列，直接拆分落库，
-  // 不必走班级多选；只有长表（一行一学期）才需要先确定导入范围。
+  const scope = resolveClassScope(store)
+  const scoped = scopedStoreForAi(store, scope)
+  const students = (scoped && scoped.students) || store.students || []
+  const existingRecords = (store[collection] && Array.isArray(store[collection])) ? store[collection] : []
+
+  // 专业综测（majorZongce）：先按班级范围决定「本次处理哪些班」，再走宽表/长表识别。
+  // 规则（用户 2026-12 明确）：先识别表格班级；识别不出、或覆盖班级多于可管理班级时，
+  // 不自行假设、不整表处理，先问要导入哪几个班；确认后只筛这些班，忽略其余班。
+  if (collection === 'majorZongce' && !Array.isArray(entry.classes)) {
+    const detected = detectTableClasses({ table, students, fileName: entry.fileName, userText: entry.userText })
+    const man = managedClasses(store, scope)
+    const decision = classRangeDecision(detected.classes, man.classes)
+    if (detected.uncertain || decision.need) {
+      return majorZongceClassQuestion(store, entry.fileName, totalRows, {
+        reason: decision.reason || (detected.source === 'none' ? '未能识别出表格涉及的班级' : ''),
+        preset: detected.source === 'column' ? decision.intersection : []
+      })
+    }
+    // 识别唯一、且都在可管理范围内：直接采用识别出的班级，不再强制多选。
+    entry.classes = decision.intersection.length ? decision.intersection : detected.classes
+  }
+
+  // 专业综测（majorZongce）宽表：一行多学期的横排表自带「班级」列，直接拆分落库。
   if (collection === 'majorZongce') {
     const wideAttempt = tryMajorZongceWide(entry, store, table)
     if (wideAttempt) {
@@ -639,15 +671,10 @@ function computeEntryDraft(entry) {
     }
   }
 
-  // 专业综测（majorZongce）长表：先确定「导入哪些班」（可跨班多选），选定后按姓名匹配班级过滤。
+  // 专业综测（majorZongce）长表：已确定 entry.classes（识别或用户选择），按姓名/学号匹配班级过滤。
   if (collection === 'majorZongce' && !Array.isArray(entry.classes)) {
     return majorZongceClassQuestion(store, entry.fileName, totalRows)
   }
-
-  const scope = resolveClassScope(store)
-  const scoped = scopedStoreForAi(store, scope)
-  const students = (scoped && scoped.students) || store.students || []
-  const existingRecords = (store[collection] && Array.isArray(store[collection])) ? store[collection] : []
 
   // 专业综测选定班级后：按学生姓名反查其所学班级，为每行注入 className，并只保留
   // 落在勾选范围内的学生（未勾选班级 / 姓名匹配不到 / 同名跨班的行进 skippedRows 说明）。

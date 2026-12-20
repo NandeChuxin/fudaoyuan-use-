@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { profileSheet, columnProfile, fillMergedHeaders } from '../src/renderer/src/utils/fileProfile.js'
-import { sniffKind, readImportFile } from '../src/renderer/src/utils/importFileReader.js'
+import { sniffKind, readImportFile, resolveKind } from '../src/renderer/src/utils/importFileReader.js'
 
 function sheet(matrix, extras = {}) {
   return { name: 'Sheet1', index: 0, matrix, lines: matrix.map((_, i) => i + 1), merges: [], ...extras }
@@ -69,6 +69,16 @@ describe('profileSheet 表头容错', () => {
   })
 })
 
+describe('resolveKind 类型分派', () => {
+  it('pdf/docx/图片/表格扩展名落到对应解析类型', () => {
+    expect(resolveKind('pdf', 'pdf')).toBe('pdf')
+    expect(resolveKind('docx', 'zip')).toBe('docx')
+    expect(resolveKind('png', null)).toBe('image')
+    expect(resolveKind('xlsx', 'zip')).toBe('xlsx')
+    expect(resolveKind('tsv', null)).toBe('tsv')
+  })
+})
+
 describe('sniffKind 魔数嗅探', () => {
   it('识别 ZIP 与 PDF 与 OLE2 头', () => {
     expect(sniffKind(new Uint8Array([0x50, 0x4b, 0x03, 0x04]))).toBe('zip')
@@ -96,5 +106,16 @@ describe('readImportFile', () => {
   it('txt 自动探测分隔符', async () => {
     const p = await readImportFile(fakeFile('名单.txt', '姓名,学号\n张三,2024001'))
     expect(p.sheets[0].headers[0]).toBe('姓名')
+  })
+  it('超过大小上限返回可读错误 + tooLarge 标记', async () => {
+    const p = await readImportFile(fakeFile('大.csv', '姓名,学号\n张三,2024001'), { maxBytes: 5 })
+    expect(p.error).toContain('过大')
+    expect(p.tooLarge).toBe(true)
+  })
+  it('取消信号返回 aborted', async () => {
+    const ctrl = new AbortController()
+    ctrl.abort()
+    const p = await readImportFile(fakeFile('名单.csv', '姓名,学号\n张三,2024001'), { signal: ctrl.signal })
+    expect(p.aborted).toBe(true)
   })
 })

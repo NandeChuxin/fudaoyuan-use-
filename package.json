@@ -44,6 +44,7 @@
     "ai:eval:baseline": "vite-node scripts/ai-eval.mjs --write-baseline",
     "ai:eval:full": "vite-node scripts/ai-eval.mjs --full",
     "ai:eval:full:baseline": "vite-node scripts/ai-eval.mjs --full --write-baseline",
+    "ai:recognition:eval": "vite-node scripts/ai-recognition-eval.mjs",
     "ai:hybrid:eval": "vite-node scripts/eval-hybrid-retrieval.mjs",
     "ai:conversation:baseline": "vite-node scripts/ai-conversation-baseline.mjs",
     "ai:counselor:eval": "vite-node scripts/ai-counselor-eval.mjs",

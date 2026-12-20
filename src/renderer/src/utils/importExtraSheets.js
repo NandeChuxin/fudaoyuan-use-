@@ -40,6 +40,17 @@ function normalizeBy(columns, idPrefix) {
   return (/** @type {any} */ raw) => {
     /** @type {Record<string, any>} */
     const out = {}
+    // 声明列白名单（用于区分「已知列」与「表里冒出但没预设的列」）。
+    const known = new Set((columns || []).map((/** @type {any} */ c) => c.key))
+    // 未预设列不进正式字段，而是收进 customFields（不静默丢列）：值保留、可审计、可随批次撤销。
+    /** @type {Record<string, any>} */
+    const customFields = {}
+    for (const [k, v] of Object.entries(raw || {})) {
+      if (known.has(k)) continue
+      const s = String(v == null ? '' : v).trim()
+      if (s === '') continue
+      customFields[k] = s
+    }
     for (const col of columns) {
       const v = raw ? raw[col.key] : undefined
       if (v === undefined) continue
@@ -54,6 +65,7 @@ function normalizeBy(columns, idPrefix) {
         out[col.key] = text(v)
       }
     }
+    if (Object.keys(customFields).length) out.customFields = customFields
     if (!out.id) out.id = uid(idPrefix)
     if (!out.createdAt) out.createdAt = today()
     return out

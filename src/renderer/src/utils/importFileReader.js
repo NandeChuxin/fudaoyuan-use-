@@ -16,6 +16,7 @@ import { extOf } from './docParser'
 import { decodeBytes } from './importer'
 import { profileSheet, textMatrixToSheet } from './fileProfile'
 import { xlsxBufferToSheetInputs } from './xlsxTable'
+import { formatBytes } from './formatBytes'
 
 /**
  * 文件头魔数嗅探：不信任扩展名，用内容字节判断真实类型。
@@ -37,25 +38,45 @@ export function sniffKind(bytes) {
 
 /** 支持的表格/文本类型见 resolveKind；json 视为记录数组。 */
 
+/** 默认单个上传文件的大小上限（50MB，超出给可操作建议而非崩溃）。 */
+export const MAX_IMPORT_BYTES = 50 * 1024 * 1024
+
 /**
  * 读一个文件（File 或 {name, arrayBuffer}）为 FileProfile。
  * @param {File|{name:string, size?:number, arrayBuffer:()=>Promise<ArrayBuffer>}} file
- * @param {{ onProgress?: (info: {phase:string, done:number, total:number})=>void }} [opts]
+ * @param {{ onProgress?: (info: {phase:string, done:number, total:number})=>void, signal?: AbortSignal, maxBytes?: number }} [opts]
  * @returns {Promise<any>} FileProfile（含 sheets 画像素材或 error）
  */
 export async function readImportFile(file, opts = {}) {
   const name = String((file && file.name) || '未命名文件')
   const ext = extOf(name)
   const size = (file && typeof /** @type {any} */ (file).size === 'number') ? /** @type {any} */ (file).size : 0
+  const maxBytes = Number.isFinite(opts.maxBytes) ? /** @type {number} */ (opts.maxBytes) : MAX_IMPORT_BYTES
+  if (typeof opts.onProgress === 'function') opts.onProgress({ phase: 'read', done: 0, total: size || 1 })
   if (!file || typeof file.arrayBuffer !== 'function') {
     return { fileName: name, ext, size, error: '没有可读取的文件内容' }
+  }
+  if (size > maxBytes) {
+    return {
+      fileName: name, ext, size,
+      error: `文件过大（${formatBytes(size)}，上限 ${formatBytes(maxBytes)}）。请拆分工作表、去掉无关列或另存为更小文件后再上传。`,
+      tooLarge: true
+    }
+  }
+  if (opts.signal && opts.signal.aborted) {
+    return { fileName: name, ext, size, error: '已取消读入', aborted: true }
   }
   let bytes
   try {
     bytes = new Uint8Array(await file.arrayBuffer())
   } catch (err) {
+    if (opts.signal && opts.signal.aborted) return { fileName: name, ext, size, error: '已取消读入', aborted: true }
     return { fileName: name, ext, size, error: readableParseError('文件读取失败（可能被占用或已损坏）', err) }
   }
+  if (opts.signal && opts.signal.aborted) {
+    return { fileName: name, ext, size, error: '已取消读入', aborted: true }
+  }
+  if (typeof opts.onProgress === 'function') opts.onProgress({ phase: 'read', done: size || 1, total: size || 1 })
   const sniffed = sniffKind(bytes)
   // xls 老格式暂走 xlsx 库（SheetJS 支持 .xls），zip 需结合扩展名区分 xlsx / docx。
   const kind = resolveKind(ext, sniffed)
@@ -85,8 +106,14 @@ export async function readImportFile(file, opts = {}) {
       const list = Array.isArray(data) ? data : (data && (data.students || data.data)) || []
       return { ...base, objects: list, sheets: [] }
     }
+    case 'pdf':
+    case 'docx':
+    case 'image': {
+      // 文档/图片：复用 docParser（本地 pdfjs/OCR），产「文档画像」，不伪装成表格。
+      return readDocument(file, base, opts)
+    }
     default: {
-      return { ...base, error: `不支持的文件格式 .${ext || '?'}（支持 xlsx / xls / csv / tsv / txt / json）` }
+      return { ...base, error: `不支持的文件格式 .${ext || '?'}（支持 xlsx / xls / csv / tsv / txt / json / pdf / docx / 图片）` }
     }
   }
 }
@@ -96,15 +123,50 @@ export async function readImportFile(file, opts = {}) {
  * @param {string|null} sniffed
  * @returns {string}
  */
-function resolveKind(ext, sniffed) {
+export function resolveKind(ext, sniffed) {
   if (sniffed === 'pdf') return 'pdf'
   if (sniffed === 'xls') return 'xls'
   if (ext === 'json') return 'json'
   if (ext === 'tsv') return 'tsv'
   if (ext === 'csv') return 'csv'
   if (ext === 'txt' || ext === 'md') return 'txt'
+  if (ext === 'docx') return 'docx'
+  if (ext === 'jpg' || ext === 'jpeg' || ext === 'png' || ext === 'webp' || ext === 'bmp') return 'image'
   if (ext === 'xlsx' || ext === 'xls') return 'xlsx'
-  return sniffed === 'zip' ? 'xlsx' : ('unsupported')
+  return sniffed === 'zip' ? (ext === 'docx' ? 'docx' : 'xlsx') : ('unsupported')
+}
+
+/**
+ * 解析 PDF / DOCX / 图片（复用 docParser 的本地 pdfjs/OCR）。
+ * 返回「文档画像」：文本预览 + 页数 + 是否截断 + 提示；明确标 materialCandidate（需用户确认按材料导入），
+ * 不伪装成结构化表格。
+ * @param {any} file
+ * @param {any} base
+ * @param {any} opts
+ */
+async function readDocument(file, base, opts) {
+  const { parseDocumentFile } = await import('./docParser')
+  let res
+  try {
+    res = await parseDocumentFile(file, { onProgress: opts && opts.onProgress })
+  } catch (err) {
+    return { ...base, error: readableParseError('文档解析失败（可能加密或损坏）', err), parseMode: 'document' }
+  }
+  if (!res || !res.ok) {
+    return { ...base, error: (res && res.error) || '文档解析失败', parseMode: 'document' }
+  }
+  const text = (res.pages || []).map((/** @type {any} */ p) => String(p && p.text || '')).join('\n')
+  return {
+    ...base,
+    parseMode: 'document',
+    kind: res.kind,
+    document: { pages: res.pages || [], chars: res.chars || 0, truncated: !!res.truncated, note: res.note || '' },
+    textPreview: text.slice(0, 2000),
+    materialCandidate: true,
+    materialNote: '该文件为文档/图片，会作为整份材料导入（不套用表格模板、不猜测字段）；如需结构化录入，请改用 xlsx/csv 等表格文件。',
+    sheets: [],
+    objects: null
+  }
 }
 
 /** 解析 xlsx/xls（走 SheetJS，复用 xlsxBufferToSheetInputs）。
