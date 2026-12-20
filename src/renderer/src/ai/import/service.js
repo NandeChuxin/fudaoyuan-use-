@@ -670,6 +670,7 @@ function computeEntryDraft(entry) {
       headers: table.headers,
       fileName: entry.fileName,
       userText: entry.userText,
+      contentText: String((entry.content && entry.content.text) || ''),
       settings
     })
     // 专业/班级表格，列信号分不出是综测还是学业 → 先问清楚再继续，绝不静默猜测。

@@ -281,7 +281,7 @@
 - 新增：`tests/publicityClassify.test.js`（5 项分类）、`tests/aiFileImportService.test.js`（公示文档先问提取/原样保存、材料可选项）。
 - 回归通过：`aiFileImport*/importPlan/publicityClassify` 等 29+ 项；`npx tsc`、`eslint` 通过。
 
-剩余（下一批）：一张卡集中问齐（合并多轮 questions）、预填标来源/置信度、字段映射预览 + 低置信高亮、同名候选逐行选择（P0 顺延）、多图「是否同一份」（P2 顺延）、内容参与推荐（P2 顺延）。
+剩余（下一批）：一张卡集中问齐（合并多轮 questions）、预填标来源/置信度、字段映射预览 + 低置信高亮、同名候选逐行选择（P0 顺延）、多图「是否同一份」（P2 顺延）。
 
 ### P4（新课闭环）—— 核心完成（2026-12-20）
 

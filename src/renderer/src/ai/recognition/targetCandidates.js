@@ -49,11 +49,11 @@ const KEYWORDS = {
 
 /**
  * 生成目标模块候选（按置信度降序，已过滤权限不可操作者）。
- * @param {{ headers?: string[], fileName?: string, userText?: string, settings?: Record<string, any> }} input
+ * @param {{ headers?: string[], fileName?: string, userText?: string, contentText?: string, settings?: Record<string, any> }} input
  * @returns {{ candidates: Array<{collection:string,label:string,score:number,confidence:number,reasons:string[],operable:boolean}>, recommended?: string, needsChoice: boolean }}
  */
-export function targetCandidates({ headers = [], fileName = '', userText = '', settings = {} } = {}) {
-  const text = fileName + ' ' + userText
+export function targetCandidates({ headers = [], fileName = '', userText = '', contentText = '', settings = {} } = {}) {
+  const text = fileName + ' ' + userText + ' ' + contentText
   const headersNorm = headers.map((/** @type {any} */ h) => String(h ?? '').trim())
   const rows = []
   for (const sheet of Object.values(DATA_SHEETS)) {
@@ -69,7 +69,7 @@ export function targetCandidates({ headers = [], fileName = '', userText = '', s
     if (!matchedCount && !keywordHit) continue
     const score = matchedCount * 2 + keyMatched * 3 + (keywordHit ? 4 : 0)
     const reasons = []
-    if (keywordHit) reasons.push('文件名/说明命中关键词')
+    if (keywordHit) reasons.push('文件名/说明/文档内容命中关键词')
     if (keyMatched) reasons.push('命中 ' + keyMatched + ' 个主键字段')
     if (matchedCount) reasons.push('命中 ' + matchedCount + ' 个字段别名')
     const oper = checkAiAccessForCollection(sheet.collection, 'import')

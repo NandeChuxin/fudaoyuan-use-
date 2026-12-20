@@ -46,7 +46,7 @@ export async function buildRecognitionReport(file, opts = {}) {
   // 目标候选（未显式指定时自动识别）。
   const target = collection
     ? { candidates: [], recommended: collection, needsChoice: false, explicit: true }
-    : targetCandidates({ headers, fileName, userText: opts.userText || '', settings })
+    : targetCandidates({ headers, fileName, userText: opts.userText || '', contentText: String(profile.textPreview || ''), settings })
 
   // 字段语义：先精确/模糊/类型，再调模型补候选。
   /** @type {any} */

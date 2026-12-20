@@ -12,6 +12,7 @@ vi.mock('../src/renderer/src/utils/importRecovery', () => ({
 }))
 
 import { detectImportTarget } from '../src/renderer/src/ai/import/plan.js'
+import { targetCandidates } from '../src/renderer/src/ai/recognition/targetCandidates.js'
 import { createImportProposal, refineImportProposal, resetImportQueue } from '../src/renderer/src/ai/import/service.js'
 
 function makeStore() {
@@ -73,6 +74,13 @@ describe('专业/班级表格：综测 vs 学业成绩分辨', () => {
     })
     expect(r.needsScoreType).toBe(false)
     expect(r.collection).toBe('students')
+  })
+
+  it('内容参与推荐：文档内容命中关键词时进入候选（需求五.1）', () => {
+    const r = targetCandidates({ headers: [], fileName: '', userText: '', contentText: '安全检查安排' })
+    const safety = r.candidates.find((c) => c.collection === 'safety')
+    expect(safety).toBeTruthy()
+    expect(safety.reasons.some((x) => x.includes('内容'))).toBe(true)
   })
 })
 

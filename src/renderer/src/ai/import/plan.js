@@ -237,9 +237,9 @@ function mapColumns(sheet, table, settings, overrides) {
  * 从表头/文件名/用户附带说明里猜目标模块。
  * 返回 `ambiguous: true` 时由界面只问「导入到哪个模块」。
  */
-export function detectImportTarget({ headers = [], fileName = '', userText = '', settings = {} } = {}) {
+export function detectImportTarget({ headers = [], fileName = '', userText = '', contentText = '', settings = {} } = {}) {
   const table = { headers, rows: [], lines: [] }
-  const text = `${fileName} ${userText}`
+  const text = `${fileName} ${userText} ${contentText}`
   const candidates = []
   for (const sheet of Object.values(DATA_SHEETS)) {
     if (!isListSheet(sheet)) continue
