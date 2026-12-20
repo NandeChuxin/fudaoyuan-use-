@@ -283,6 +283,20 @@
 
 剩余（下一批）：一张卡集中问齐（合并多轮 questions）、预填标来源/置信度、字段映射预览 + 低置信高亮、同名候选逐行选择（P0 顺延）、多图「是否同一份」（P2 顺延）、内容参与推荐（P2 顺延）。
 
+### P4（新课闭环）—— 核心完成（2026-12-20）
+
+改动文件与内容：
+
+1. `ai/import/plan.js` `buildGenericPlan`：删除「成绩表有新课程 → 退回导入中心」的 `invalidPlan` 分支；`sheet.prepare`（`prepareScoreCourseLinks`）返回的 `newCourses` 挂在 draft 上，并在预览摘要里说明「含 N 门新课程，将随本次导入一并新建并标记为待审核」。
+2. `ai/import/service.js` `confirmImportProposal`：新课程与成绩同批写入——courses create 并进同一批 operations，`journals.courses = { addedIds, updated: [] }`，`undoImport` 转 `{ kind: 'multi', label, journals }`；撤销时由 `actions.restoreImportJournal`（P0 已接 multi-journal）一并回滚新建课。
+
+测试证据：
+
+- 新增：`tests/aiFileImportNewCourse.test.js`（成绩表含新课程→预览 ready + newCourses、确认导入课程与成绩同批写入 + 台账 kind:multi 含 courses）。
+- 回归通过：`aiFileImport*/importPlan/courseImport/courseOperations/courseMutationWiring` 等 37+ 项；`npx tsc`、`eslint` 通过。
+
+范围调整：P4 原计划中的「新课程字段可改/可取消 + 缺字段/疑似重名重码追问（validateCourseDraft）」**顺延**——逐门可编辑字段属于确认卡交互，与 P3-c 的「一张卡集中 + 字段映射预览」一起做更内聚；当前新课以 `needsReview:true` 落「待审核」，用户可在课程管理里核对/补字段。
+
 ---
 
 ## 8. 明确不做 / 边界

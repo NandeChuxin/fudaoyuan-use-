@@ -971,11 +971,19 @@ export async function confirmImportProposal(id) {
   const sheet = getSheet(collection)
   const sheetLabel = collection === 'materials' ? '上传材料' : ((sheet && sheet.label) || collection)
   const batchId = uid('import-batch')
-  const operations = draft.plan.operations.map((operation, index) => ({
+  // 需求七：新课程与成绩同批记录——courses create 并进同一批 operations，journals 补 courses，
+  // 撤销导入时一并回滚新建课程（kind:multi 由 actions.restoreImportJournal 按 journals 处理）。
+  const newCourses = (draft.newCourses && Array.isArray(draft.newCourses)) ? draft.newCourses : []
+  const allOperations = [
+    ...newCourses.map((record) => ({ type: 'create', collection: 'courses', record })),
+    ...(draft.plan.operations || [])
+  ]
+  const operations = allOperations.map((operation, index) => ({
     ...operation,
     operationId: `${batchId}:${index + 1}`
   }))
   const journals = { [collection]: draft.plan.stat.undo }
+  if (newCourses.length) journals.courses = { addedIds: newCourses.map((c) => c.id), updated: [] }
   const applied = store.mutations.applyBatch(operations, {
     batchId,
     reason: `ai-import:${collection}`,
@@ -1005,7 +1013,9 @@ export async function confirmImportProposal(id) {
     extra: {
       importBatchId: batchId,
       batchOperationIds: applied.operationIds || [],
-      undoImport: { collection, journal: draft.plan.stat.undo }
+      undoImport: newCourses.length
+        ? { kind: 'multi', label: `${sheetLabel}AI导入`, journals }
+        : { collection, journal: draft.plan.stat.undo }
     }
   })
 

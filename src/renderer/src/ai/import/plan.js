@@ -999,20 +999,12 @@ function buildGenericPlan({ sheet, table, fileName, overrides, students, existin
   const skippedRows = [...scopeConflictReasons]
   const prepareErrors = []
   let preparedRows = injectedRows
+  // 需求七：成绩表里的新课程不再「退回导入中心」，而是与成绩一起进预览、一起确认建课；
+  // newCourses 挂在 draft 上，由 confirmImportProposal 与成绩 operations 合并同批写入（撤销一并回滚）。
+  let newCourses = []
   if (typeof sheet.prepare === 'function') {
     const prepared = sheet.prepare(preparedRows, { store: storeContext || {} })
-    if (prepared && Array.isArray(prepared.newCourses) && prepared.newCourses.length) {
-      const totalRows = mapped.rows.length
-      return invalidPlan({
-        collection: sheet.collection,
-        sheet,
-        fileName,
-        totalRows,
-        summary: `已读取《${fileName}》共 ${totalRows} 行，识别为「${sheet.label}」。其中包含 ${prepared.newCourses.length} 门课程主数据里还没有的课程，`
-          + '请先到「导入中心 → 成绩」导入这份成绩表并确认建课，再使用 AI 导入。现有数据没有改变。',
-        skippedRows
-      })
-    }
+    newCourses = (prepared && Array.isArray(prepared.newCourses)) ? prepared.newCourses : []
     for (const err of (prepared && prepared.errors) || []) {
       prepareErrors.push({ line: err.line, reason: err.message || '预处理失败' })
     }
@@ -1093,6 +1085,7 @@ function buildGenericPlan({ sheet, table, fileName, overrides, students, existin
   for (const h of unrecognizedHeaders) warnings.push({ line: 0, message: `列「${h}」未识别，本次未导入（可在识别报告里查看并重新映射）` })
   if (ignoredHeaders.length) summaryParts.push(`已忽略 ${ignoredHeaders.length} 列（${ignoredHeaders.join('、')}）。`)
   else if (unrecognizedHeaders.length) summaryParts.push(`有 ${unrecognizedHeaders.length} 列未识别（${unrecognizedHeaders.join('、')}），本次未导入。`)
+  if (newCourses.length) summaryParts.push(`成绩表里含 ${newCourses.length} 门新课程，将随本次导入一并新建并标记为「待审核」。`)
 
   return {
     kind: stats.validRows > 0 ? 'ready' : 'invalid',
@@ -1109,6 +1102,7 @@ function buildGenericPlan({ sheet, table, fileName, overrides, students, existin
     changes,
     preparedRows,
     lines: mapped.lines,
+    newCourses,
     plan
   }
 }
